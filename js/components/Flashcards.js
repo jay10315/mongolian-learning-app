@@ -1,7 +1,7 @@
 // フラッシュカードコンポーネント（3D反転アニメーション ＆ SRS 4段階評価）
 import { StorageService } from '../services/storage.js';
 import { SpeechService } from '../services/speech.js';
-import { shuffleArray, isVerb, getWordGrammarDetails, isPronunciationCautionWord } from '../utils/helpers.js';
+import { shuffleArray, isVerb, getWordGrammarDetails, isPronunciationCautionWord, renderWordMasteryBadgeHTML } from '../utils/helpers.js';
 
 export class FlashcardsComponent {
   static state = {
@@ -9,6 +9,7 @@ export class FlashcardsComponent {
     cards: [],
     currentIndex: 0,
     isFlipped: false,
+    lastProgressBanner: '',
     stats: {
       again: 0,
       hard: 0,
@@ -20,6 +21,7 @@ export class FlashcardsComponent {
   static render(container, onNavigate) {
     this.container = container;
     this.onNavigate = onNavigate;
+    this.state.lastProgressBanner = '';
     this.initCards();
     this.renderCardView();
   }
@@ -29,7 +31,9 @@ export class FlashcardsComponent {
     if (this.state.category !== 'all') {
       list = list.filter(v => v.category === this.state.category);
     }
-    this.state.cards = shuffleArray(list);
+    this.state.cards = StorageService.prioritizeWordsForStudy
+      ? StorageService.prioritizeWordsForStudy(list)
+      : shuffleArray(list);
     this.state.currentIndex = 0;
     this.state.isFlipped = false;
     this.state.stats = { again: 0, hard: 0, good: 0, easy: 0 };
@@ -83,17 +87,23 @@ export class FlashcardsComponent {
           </div>
         </div>
 
+        ${this.state.lastProgressBanner ? `
+          <div class="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold text-center animate-fade-in">
+            ${this.state.lastProgressBanner}
+          </div>
+        ` : ''}
+
         <!-- 3Dフリップカード本体 -->
         <div class="flip-card w-full h-[320px] sm:h-[340px] cursor-pointer ${this.state.isFlipped ? 'flipped' : ''}" id="flashcard-element">
           <div class="flip-card-inner shadow-lg rounded-2xl">
             
             <!-- カードの表（日本語） -->
             <div class="flip-card-front bg-white border-2 border-slate-200 p-6 flex flex-col justify-between select-none">
-              <div class="flex justify-between items-start">
+              <div class="flex justify-between items-start gap-2">
                 <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
                   ${card.pos || '単語'}
                 </span>
-                <span class="text-xs text-amber-500 font-bold">${card.priority || '★★★'}</span>
+                ${typeof renderWordMasteryBadgeHTML === 'function' ? renderWordMasteryBadgeHTML(card) : ''}
               </div>
 
               <div class="text-center my-auto">
@@ -286,7 +296,24 @@ export class FlashcardsComponent {
   static rateCard(rating) {
     const card = this.state.cards[this.state.currentIndex];
     const isCorrect = (rating === 'good' || rating === 'easy');
-    StorageService.recordWordAnswer(card.id, isCorrect, rating);
+    const updatedSrs = StorageService.recordWordAnswer(card.id, isCorrect, rating, {
+      mode: 'flashcard',
+      answerId: `fc_${Date.now()}_${this.state.currentIndex}_${card.id}_${Math.random().toString(36).slice(2, 6)}`
+    });
+
+    if (updatedSrs) {
+      if (updatedSrs._justPromotedToNow) {
+        this.state.lastProgressBanner = `🎉 「${card.mongolian}」3/3回正解！習得！「覚える」へ移動しました（次回: ${updatedSrs.nextReviewDate}）`;
+      } else if (updatedSrs._currentTarget === 'urgent') {
+        this.state.lastProgressBanner = isCorrect
+          ? `⚡ 「${card.mongolian}」 ${updatedSrs.consecutiveCorrect}/3回正解！（次回: ${updatedSrs.nextReviewDate}）`
+          : `🔄 「${card.mongolian}」 0/3回リセット（すぐ覚える継続）`;
+      } else {
+        this.state.lastProgressBanner = isCorrect
+          ? `📈 「${card.mongolian}」 Lv.${updatedSrs.srsLevel}（次回: ${updatedSrs.nextReviewDate}・${updatedSrs.intervalDays}日後）`
+          : `🛡️ 「${card.mongolian}」 復習間隔を短縮（本日再復習）`;
+      }
+    }
 
     if (rating === 'again') {
       this.state.stats.again++;

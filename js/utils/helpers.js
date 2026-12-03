@@ -5701,3 +5701,128 @@ export function scrollToQuizTop(targetElement = null) {
 if (typeof window !== 'undefined') {
   window.scrollToQuizTop = scrollToQuizTop;
 }
+
+/**
+ * 単語の3回連続正解進捗＆カテゴリーバッジ（問題表示用）
+ */
+export function renderWordMasteryBadgeHTML(wordObj) {
+  if (!wordObj) return '';
+  const target = wordObj.learningTarget || 'now';
+  const streak = Math.min(3, wordObj.consecutiveCorrect || 0);
+  const dots = [0, 1, 2].map(i =>
+    `<span class="inline-block w-2 h-2 rounded-full ${i < streak ? 'bg-amber-500' : 'bg-slate-200'}"></span>`
+  ).join('');
+
+  if (target === 'urgent') {
+    return `
+      <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-amber-50 text-amber-900 border border-amber-300">
+        <span>⚡ すぐ覚える</span>
+        <span class="inline-flex items-center gap-0.5">${dots}</span>
+        <span>${streak}/3</span>
+      </span>
+    `;
+  }
+
+  return `
+    <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${wordObj.isOverdue ? 'bg-rose-50 text-rose-800 border border-rose-200' : 'bg-emerald-50 text-emerald-800 border border-emerald-200'}">
+      <span>${wordObj.isOverdue ? '⚠️ 期限超過復習' : '📚 覚える (Lv.' + (wordObj.srsLevel || 0) + ')'}</span>
+    </span>
+  `;
+}
+
+/**
+ * 解答後の3回連続正解進捗＆忘却曲線フィードバックHTML（全学習モード共通）
+ */
+export function renderWordMasteryProgressHTML(srsUpdate, wordObj = null, isCorrect = true) {
+  if (!srsUpdate) return '';
+  const streak = srsUpdate.consecutiveCorrect || 0;
+  const justPromoted = Boolean(srsUpdate._justPromotedToNow);
+  const curTarget = srsUpdate._currentTarget || (wordObj && wordObj.learningTarget) || 'now';
+  const nextDate = srsUpdate.nextReviewDate || '';
+  const intervalDays = typeof srsUpdate.intervalDays === 'number' ? srsUpdate.intervalDays : 1;
+
+  const formatDots = (count) => [0, 1, 2].map(i =>
+    `<span class="inline-flex items-center justify-center w-5 h-5 rounded-full text-[10px] font-black ${
+      i < count ? 'bg-emerald-500 text-white shadow-2xs' : 'bg-slate-200 text-slate-500'
+    }">${i < count ? '✓' : (i + 1)}</span>`
+  ).join('');
+
+  if (justPromoted) {
+    return `
+      <div class="p-3 rounded-xl bg-gradient-to-r from-emerald-100 to-teal-100 border-2 border-emerald-400 text-emerald-950 text-xs space-y-1.5 mb-2 shadow-2xs">
+        <div class="flex items-center justify-between flex-wrap gap-2">
+          <span class="font-black text-sm flex items-center gap-1.5">
+            <span>🎉</span>
+            <span>3/3回正解！習得！</span>
+          </span>
+          <span class="inline-flex items-center gap-1">${formatDots(3)}</span>
+        </div>
+        <div class="font-bold text-emerald-900">
+          「⚡ すぐ覚える」から「📚 覚える」へ自動移動しました！今後も忘却曲線で復習を継続します。
+        </div>
+        <div class="text-[11px] text-emerald-800 font-semibold">
+          📅 次回復習予定: ${nextDate}（${intervalDays}日後） / 習熟度: Lv.${srsUpdate.srsLevel}
+        </div>
+      </div>
+    `;
+  }
+
+  if (curTarget === 'urgent') {
+    if (isCorrect) {
+      const clamped = Math.min(3, streak);
+      return `
+        <div class="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs space-y-1 mb-2">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <span class="font-black flex items-center gap-1.5">
+              <span>⚡</span>
+              <span>すぐ覚える進捗: ${clamped}/3回正解</span>
+            </span>
+            <span class="inline-flex items-center gap-1">${formatDots(clamped)}</span>
+          </div>
+          <div class="text-[11px] text-amber-900 font-medium">
+            あと <strong>${Math.max(0, 3 - clamped)}回</strong> 連続正解すると「📚 覚える」へ自動移動します（📅 次回: ${nextDate}・${intervalDays}日後）
+          </div>
+        </div>
+      `;
+    } else {
+      return `
+        <div class="p-2.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-950 text-xs space-y-1 mb-2">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <span class="font-black flex items-center gap-1.5">
+              <span>🔄</span>
+              <span>0/3回（連続正解リセット・すぐ覚える継続）</span>
+            </span>
+            <span class="inline-flex items-center gap-1">${formatDots(0)}</span>
+          </div>
+          <div class="text-[11px] text-rose-800 font-medium">
+            再び1回目からカウントします（累計不正解: ${srsUpdate.wrongCount || 1}回 / 📅 本日優先再復習）
+          </div>
+        </div>
+      `;
+    }
+  }
+
+  // 「覚える」カテゴリー（長期忘却曲線管理）
+  if (isCorrect) {
+    return `
+      <div class="inline-flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-bold mb-2 bg-emerald-100 text-emerald-900 border border-emerald-200">
+        <span>📈</span>
+        <span>📚 覚える（長期復習 Lv.${srsUpdate.srsLevel} / 連続${streak}回正解）</span>
+        <span class="text-[11px] text-emerald-800">📅 次回: ${nextDate}（${intervalDays}日後）</span>
+      </div>
+    `;
+  } else {
+    return `
+      <div class="inline-flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-bold mb-2 bg-amber-100 text-amber-950 border border-amber-300">
+        <span>🛡️</span>
+        <span>📚 覚える継続（復習間隔を短縮・Lv.${srsUpdate.srsLevel} / 累計不正解${srsUpdate.wrongCount || 1}回）</span>
+        <span class="text-[11px] text-amber-900">📅 本日優先復習</span>
+      </div>
+    `;
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.renderWordMasteryBadgeHTML = renderWordMasteryBadgeHTML;
+  window.renderWordMasteryProgressHTML = renderWordMasteryProgressHTML;
+}

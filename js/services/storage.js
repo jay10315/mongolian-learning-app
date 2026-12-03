@@ -49,6 +49,8 @@ const STORAGE_KEYS = {
 export class StorageService {
   static _cachedAllVocab = null;
   static _cachedVocab = null;
+  static _recentAnswerGuard = {};
+  static _recentShownWords = {};
 
   static clearVocabCache() {
     this._cachedAllVocab = null;
@@ -390,32 +392,95 @@ export class StorageService {
 
   static getWordProgress(wordId) {
     const all = this.getAllWordProgress();
-    return all[wordId] || SrsService.normalizeProgress({}, wordId);
+    return SrsService.normalizeProgress(all[wordId] || {}, wordId);
   }
 
   static saveWordProgress(prog) {
     const all = this.getAllWordProgress();
     all[prog.wordId] = prog;
     localStorage.setItem(STORAGE_KEYS.WORD_PROGRESS, JSON.stringify(all));
+    this.clearVocabCache();
     // クラウド同期キューに追加
     SyncService.enqueueChange('UPDATE_WORD_PROGRESS', prog);
     return prog;
   }
 
   /**
-   * 解答結果をSRS忘却曲線エンジンに反映
+   * 単語追加時の忘却曲線初期スケジュールを設定（既存の追加日・学習履歴は一切消去しない）
    */
-  static recordWordAnswer(wordId, isCorrect, difficulty = 'good') {
+  static initializeWordSchedule(wordId, addedAtIso = null) {
+    if (!wordId) return null;
+    const all = this.getAllWordProgress();
+    const existing = all[wordId] || {};
+    const scheduled = SrsService.createInitialSchedule(existing, wordId, addedAtIso);
+    all[wordId] = scheduled;
+    localStorage.setItem(STORAGE_KEYS.WORD_PROGRESS, JSON.stringify(all));
+    this.clearVocabCache();
+    SyncService.enqueueChange('UPDATE_WORD_PROGRESS', scheduled);
+    return scheduled;
+  }
+
+  /**
+   * 解答結果をSRS忘却曲線エンジンに反映（全モード共通）
+   * ・二重送信/リロード重複カウント防止
+   * ・「すぐ覚える」の単語が3回連続正解したら自動で「覚える」へ移動（履歴・追加日は維持）
+   * ・「覚える」の単語は不正解でも「すぐ覚える」へ戻さず復習間隔を調整して長期管理
+   */
+  static recordWordAnswer(wordId, isCorrect, difficulty = 'good', options = {}) {
+    if (!wordId) return null;
     const currentProg = this.getWordProgress(wordId);
-    const updated = SrsService.processAnswer(currentProg, isCorrect, difficulty);
+
+    // 二重送信・リロード重複カウント防止
+    const nowMs = Date.now();
+    if (options && options.answerId) {
+      if (currentProg.lastAnswerId === options.answerId) {
+        return currentProg;
+      }
+    } else {
+      const guardKey = `${wordId}_${isCorrect ? '1' : '0'}`;
+      if (!(options && options.force) && this._recentAnswerGuard[guardKey] && (nowMs - this._recentAnswerGuard[guardKey] < 600)) {
+        return currentProg;
+      }
+      this._recentAnswerGuard[guardKey] = nowMs;
+    }
+    this._recentShownWords[wordId] = nowMs;
+
+    const updated = SrsService.processAnswer(currentProg, isCorrect, difficulty, options);
+
+    // 現在のカテゴリーを確認（「すぐ覚える」中かどうか）
+    const urgentIds = this.getUrgentWordIds();
+    const rawItem = this.getRawVocabularyList().find(v => v.id === wordId);
+    const demotedIds = this.getDemotedToLaterWordIds();
+    const isDemoted = demotedIds.includes(wordId);
+    const isCurrentlyUrgent = !isDemoted && (urgentIds.includes(wordId) || (rawItem && rawItem.learningTarget === 'urgent'));
+
+    let justPromotedToNow = false;
+    if (isCurrentlyUrgent && isCorrect && updated.consecutiveCorrect >= 3) {
+      // 3回連続正解で習得完了 -> 「覚える」へ自動移動（学習履歴・追加日は一切消去しない）
+      updated.masteredUrgent = true;
+      justPromotedToNow = true;
+    }
+
     const saved = this.saveWordProgress(updated);
 
-    // 3回正解できたら自動で「覚えた（克服）」判定にし、間違えた単語リストから除外
+    if (justPromotedToNow) {
+      this.setWordLearningTarget(wordId, 'now', { preserveHistory: true });
+      saved._justPromotedToNow = true;
+      saved._previousTarget = 'urgent';
+      saved._currentTarget = 'now';
+    } else {
+      saved._justPromotedToNow = false;
+      saved._previousTarget = isCurrentlyUrgent ? 'urgent' : (isDemoted ? 'later' : 'now');
+      saved._currentTarget = isCurrentlyUrgent ? 'urgent' : (isDemoted ? 'later' : 'now');
+    }
+
+    // 間違いノート連携
     if (isCorrect) {
       this.resolveMistakesForWord(wordId, null, true);
     } else {
       this.resolveMistakesForWord(wordId, null, false);
     }
+    this.clearVocabCache();
     return saved;
   }
 
@@ -442,83 +507,19 @@ export class StorageService {
   }
 
   /**
-   * 単語を「あとで覚える単語」へワンタップ移動（全出題から除外・一時保管）
+   * 単語を「あとで覚える単語」へワンタップ移動（全出題から除外・一時保管。学習履歴・追加日は保持）
    */
   static moveWordToLater(wordId) {
     if (!wordId) return false;
-    let added = this.getAddedLaterWordIds();
-    let demoted = this.getDemotedToLaterWordIds();
-    let changed = false;
-
-    if (added.includes(wordId)) {
-      added = added.filter(id => id !== wordId);
-      this.setItem('mongol_app_added_later_words_v1', added);
-      changed = true;
-    }
-
-    if (!demoted.includes(wordId)) {
-      demoted.push(wordId);
-      this.setItem('mongol_app_demoted_to_later_words_v1', demoted);
-      changed = true;
-    }
-
-    // あとで覚える単語へ移動した際は「すぐ覚える単語」からも解除
-    let urgentIds = this.getUrgentWordIds ? this.getUrgentWordIds() : [];
-    if (urgentIds.includes(wordId)) {
-      urgentIds = urgentIds.filter(id => id !== wordId);
-      this.saveUrgentWordIds(urgentIds);
-      changed = true;
-    }
-
-    if (changed) {
-      if (typeof SyncService !== 'undefined' && SyncService.notifyDataChanged) {
-        SyncService.notifyDataChanged();
-      }
-      try {
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('mongol_app_added_words_updated', { detail: { wordId, action: 'demote' } }));
-          window.dispatchEvent(new CustomEvent('mongol_app_storage_updated'));
-        }
-      } catch (_) {}
-    }
-    return true;
+    return this.setWordLearningTarget(wordId, 'later');
   }
 
   /**
-   * 単語を「今覚える単語」へワンタップ移動・追加（全出題対象化）
+   * 単語を「覚える（通常復習）」へ移動（学習履歴・追加日は保持）
    */
   static moveWordToActive(wordId) {
     if (!wordId) return false;
-    let added = this.getAddedLaterWordIds();
-    let demoted = this.getDemotedToLaterWordIds();
-    let changed = false;
-
-    if (demoted.includes(wordId)) {
-      demoted = demoted.filter(id => id !== wordId);
-      this.setItem('mongol_app_demoted_to_later_words_v1', demoted);
-      changed = true;
-    }
-
-    const classData = (typeof TEXTBOOK_CLASSIFICATION_DATA !== 'undefined' && TEXTBOOK_CLASSIFICATION_DATA[wordId]) || null;
-    const isOriginallyLater = classData && classData.status === 'later';
-    if (isOriginallyLater && !added.includes(wordId)) {
-      added.push(wordId);
-      this.setItem('mongol_app_added_later_words_v1', added);
-      changed = true;
-    }
-
-    if (changed) {
-      if (typeof SyncService !== 'undefined' && SyncService.notifyDataChanged) {
-        SyncService.notifyDataChanged();
-      }
-      try {
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('mongol_app_added_words_updated', { detail: { wordId, action: 'add' } }));
-          window.dispatchEvent(new CustomEvent('mongol_app_storage_updated'));
-        }
-      } catch (_) {}
-    }
-    return true;
+    return this.setWordLearningTarget(wordId, 'now');
   }
 
   static addWordToActiveLearning(wordId) {
@@ -622,12 +623,12 @@ export class StorageService {
     }
 
     // 各単語に教材照合分類、動詞語幹、辞書形、現在のSRS進捗と保持率メタデータを付与
-    return baseList.map(item => {
+    const nowMs = Date.now();
+    const enrichedList = baseList.map(item => {
       const freshMeta = initMap[item.id] || {};
       const mergedItem = { ...item, ...freshMeta };
-      const prog = progressMap[item.id] || { srsLevel: 0, intervalDays: 0, studyCount: 0, correctCount: 0, wrongCount: 0, accuracy: 0 };
-      const retentionData = SrsService.calculateRetention(prog);
-      const masteryMeta = SrsService.getMasteryMeta(prog.srsLevel);
+      const rawProg = progressMap[item.id] || {};
+      const prog = SrsService.normalizeProgress(rawProg, item.id);
 
       const classData = (typeof TEXTBOOK_CLASSIFICATION_DATA !== 'undefined' && TEXTBOOK_CLASSIFICATION_DATA[item.id]) || {
         status: 'textbook',
@@ -642,18 +643,29 @@ export class StorageService {
 
       const isAdded = addedSet.has(item.id);
       const isDemoted = demotedSet.has(item.id);
-      const isUrgent = urgentSet.has(item.id) || item.learningTarget === 'urgent';
-      const isActiveLearning = (classData.status === 'textbook' ? !isDemoted : (isAdded && !isDemoted));
-      
-      // 登録先ターゲット（'urgent': すぐ覚える, 'now': 今覚える, 'later': あとで覚える）
+      const isUrgent = !isDemoted && (urgentSet.has(item.id) || item.learningTarget === 'urgent');
+      const isActiveLearning = !isDemoted && (isUrgent || classData.status === 'textbook' || isAdded || item.learningTarget === 'now');
+
+      // 登録先ターゲット（'urgent': すぐ覚える, 'now': 覚える, 'later': あとで覚える）
       let learningTarget = 'now';
       if (isUrgent) {
         learningTarget = 'urgent';
-      } else if (isDemoted || (!isAdded && classData.status === 'later')) {
+      } else if (isDemoted || !isActiveLearning) {
         learningTarget = 'later';
       } else {
         learningTarget = 'now';
       }
+
+      const addedAt = prog.addedAt || item.addedAt || item.createdAt || null;
+      const effectiveNextReviewDate = prog.nextReviewDate || (learningTarget !== 'later' && addedAt ? SrsService.toLocalDateString(addedAt) : null);
+      const retentionData = SrsService.calculateRetention({ ...prog, addedAt, nextReviewDate: effectiveNextReviewDate });
+      const masteryMeta = SrsService.getMasteryMeta(prog.srsLevel);
+      const isNewlyAdded = Boolean(addedAt && (nowMs - new Date(addedAt).getTime() < 48 * 60 * 60 * 1000));
+      const isMastered = Boolean(
+        prog.srsLevel >= 6 ||
+        prog.masteredUrgent ||
+        (learningTarget === 'now' && prog.consecutiveCorrect >= 3)
+      );
 
       return {
         ...mergedItem,
@@ -669,31 +681,38 @@ export class StorageService {
         isActiveLearning: isActiveLearning,
         stem: classData.stem || item.root || '',
         dictForm: classData.dictForm || item.dictForm || item.mongolian || '',
+        addedAt: addedAt,
+        isNewlyAdded: isNewlyAdded,
+        lastLearnedAt: prog.lastLearnedAt || null,
+        lastCorrectAt: prog.lastCorrectAt || null,
+        lastWrongAt: prog.lastWrongAt || null,
+        consecutiveCorrect: prog.consecutiveCorrect || 0,
         srsLevel: prog.srsLevel || 0,
         intervalDays: prog.intervalDays || 0,
-        nextReviewDate: prog.nextReviewDate || null,
-        lastLearnedAt: prog.lastLearnedAt || null,
+        nextReviewDate: effectiveNextReviewDate,
         studyCount: prog.studyCount || 0,
         correctCount: prog.correctCount || 0,
         wrongCount: prog.wrongCount || 0,
         accuracy: prog.accuracy || 0,
+        hasEverBeenMistaken: prog.hasEverBeenMistaken || false,
+        masteredUrgent: prog.masteredUrgent || false,
+        isMastered: isMastered,
+        reviewHistory: prog.reviewHistory || [],
         retention: retentionData.retention,
         forgettingRisk: retentionData.forgettingRisk,
         isDue: retentionData.isDue,
+        isOverdue: Boolean(retentionData.isOverdue),
         masteryLabel: masteryMeta.label,
         masteryBadge: masteryMeta.badge
       };
     });
+
+    this._cachedAllVocab = enrichedList;
+    return enrichedList;
   }
 
   /**
-   * 既存ゲーム・テストの出題対象単語リストを取得
-   * 1. 学習済み教材の単語（教科書・学習ノートに登場した単語）
-   * 2. 「覚える単語に追加」したあとで覚える単語
-   * @param {Object} options { includeAll: boolean }
-   */
-  /**
-   * 正式な学習対象単語を取得（教科書掲載単語 ＋ 「あとで覚える単語」から正式追加した単語 ＋ ファミリー追加語形）
+   * 正式な学習対象単語を取得（「すぐ覚える」＋「覚える」の両方を統合返却）
    * 「あとで覚える単語」に保管されているだけの単語は 100% 除外されます。
    * @param {Object} options { includeAll: boolean }
    */
@@ -710,7 +729,7 @@ export class StorageService {
   }
 
   /**
-   * 「今覚える単語」（現在全ゲーム・テストの出題対象になっている単語リスト）を取得
+   * 「覚える」＋「すぐ覚える」（現在全ゲーム・テストの出題対象になっている単語リスト）を取得
    */
   static getActiveWords() {
     return this.getVocabulary();
@@ -725,17 +744,13 @@ export class StorageService {
 
   /**
    * 「あとで覚える単語」（教材未登場の一時保管単語、および後で覚えるへ退避された単語）を取得
-   * 正式追加された単語は「あとで覚える単語」から自動的に消えます。
-   * options.includeAdded が true の場合のみ追加済みも含めて全件返却します。
    */
   static getLaterWords(options = {}) {
     const all = this.getAllVocabulary();
-    const allLater = all.filter(item => item.textbookStatus === 'later');
     if (options && options.includeAdded) {
       return all.filter(item => item.textbookStatus === 'later' || item.isDemotedToLater);
     }
-    // 正式登録済みの単語は「あとで覚える単語」から削除（消える）
-    return all.filter(item => !item.isActiveLearning); // return allLater.filter(item => !item.isAddedToLearning);
+    return all.filter(item => !item.isActiveLearning || item.learningTarget === 'later');
   }
 
   /**
@@ -746,7 +761,7 @@ export class StorageService {
   }
 
   /**
-   * 「すぐ覚える単語」（最優先学習に指定された単語ID一覧）を取得
+   * 「すぐ覚える単語」（新規追加・3回連続正解達成前）のID一覧を取得
    */
   static getUrgentWordIds() {
     try {
@@ -766,24 +781,66 @@ export class StorageService {
   }
 
   /**
-   * 「すぐ覚える単語」（最優先枠）の単語リストを取得
+   * 「すぐ覚える単語」（最優先学習枠）の単語リストを取得
    */
   static getUrgentWords() {
     return this.getAllVocabulary().filter(item => item.learningTarget === 'urgent' || item.isUrgentLearning);
   }
 
   /**
-   * 「今覚える単語」（通常の学習枠）の単語リストを取得
+   * 「覚える単語」（習得済み・通常長期復習枠）の単語リストを取得
    */
   static getNowWords() {
     return this.getAllVocabulary().filter(item => item.learningTarget === 'now');
   }
 
   /**
-   * 単語の登録先ターゲットを変更（'now' | 'urgent' | 'later'）
-   * 既存の学習進捗・SRSレベル・間違い履歴などは一切消去せず完全に保持します
+   * raw VOCABULARY リストを安全に取得（あとで覚える単語を含め全件）
    */
-  static setWordLearningTarget(wordId, target) {
+  static getRawVocabularyList() {
+    try {
+      const data = localStorage.getItem(STORAGE_KEYS.VOCABULARY);
+      const parsed = data ? JSON.parse(data) : initialVocabulary;
+      return Array.isArray(parsed) && parsed.length > 0 ? parsed : [...initialVocabulary];
+    } catch (_) {
+      return [...initialVocabulary];
+    }
+  }
+
+  /**
+   * 単語比較用の正規化キー
+   */
+  static _cleanVocabKey(str) {
+    return (str || '').toString().toLowerCase().trim().replace(/[\s\(\)（）.,!?:;«»"'\-]/g, '');
+  }
+
+  /**
+   * 既存単語との重複チェック（id一致、または モンゴル語＋日本語 一致）
+   */
+  static findDuplicateWord(item) {
+    if (!item) return null;
+    const all = this.getAllVocabulary();
+    if (item.id) {
+      const byId = all.find(v => v.id === item.id);
+      if (byId) return byId;
+    }
+    const mnKey = this._cleanVocabKey(item.mongolian || item.dictForm);
+    const jaKey = this._cleanVocabKey(item.japanese);
+    if (!mnKey) return null;
+    return all.find(v => {
+      const vMn = this._cleanVocabKey(v.mongolian || v.dictForm);
+      const vJa = this._cleanVocabKey(v.japanese);
+      if (vMn !== mnKey) return false;
+      if (!jaKey || !vJa) return true;
+      return vJa === jaKey;
+    }) || null;
+  }
+
+  /**
+   * 単語の登録先ターゲットを変更（'now' | 'urgent' | 'later'）
+   * 既存の追加日時（addedAt）・学習進捗・SRSレベル・間違い履歴などは一切消去せず完全に保持します
+   */
+  static setWordLearningTarget(wordId, target, options = {}) {
     if (!wordId || !['now', 'urgent', 'later'].includes(target)) return false;
 
     let urgentIds = new Set(this.getUrgentWordIds());
@@ -808,29 +865,205 @@ export class StorageService {
     this.setItem('mongol_app_added_later_words_v1', Array.from(added));
     this.setItem('mongol_app_demoted_to_later_words_v1', Array.from(demoted));
 
-    // カスタム単語として VOCABULARY に登録されているものがあれば learningTarget も同期
+    // アクティブ学習対象（urgent / now）になった場合は、初回追加日時と忘却曲線スケジュールを確保（既存addedAt/履歴は上書きしない）
+    if (target === 'urgent' || target === 'now') {
+      this.initializeWordSchedule(wordId);
+    }
+
+    // カスタム単語またはVOCABULARY内の該当項目があれば learningTarget も安全に同期（rawリスト全体を更新）
     try {
-      const rawList = this.getVocabulary({ includeAll: true });
-      const item = rawList.find(v => v.id === wordId);
-      if (item) {
-        item.learningTarget = target;
-        item.textbookStatus = target === 'later' ? 'later' : 'textbook';
-        this.updateVocabularyItem(item);
+      const rawList = this.getRawVocabularyList();
+      const idx = rawList.findIndex(v => v.id === wordId);
+      if (idx !== -1) {
+        rawList[idx] = {
+          ...rawList[idx],
+          learningTarget: target,
+          textbookStatus: target === 'later' ? 'later' : 'textbook'
+        };
+        this.saveVocabulary(rawList);
       }
     } catch (e) {
       console.warn('Sync custom word learningTarget warning:', e);
     }
 
     this.clearVocabCache();
-    window.dispatchEvent(new CustomEvent('mongol_app_vocab_target_changed', { detail: { wordId, target } }));
+    if (typeof SyncService !== 'undefined' && SyncService.notifyDataChanged) {
+      SyncService.notifyDataChanged();
+    }
+    try {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('mongol_app_vocab_target_changed', { detail: { wordId, target } }));
+        window.dispatchEvent(new CustomEvent('mongol_app_added_words_updated', { detail: { wordId, target } }));
+        window.dispatchEvent(new CustomEvent('mongol_app_storage_updated'));
+      }
+    } catch (_) {}
     return true;
   }
 
   /**
-   * 今日の忘却曲線復習予定の単語リスト（復習期日が到来している単語）
+   * 複数の単語を一括で「すぐ覚える」に追加（重複登録防止・追加日時記録・既存履歴保持）
+   */
+  static addWordsToUrgent(wordIds = []) {
+    if (!Array.isArray(wordIds) || wordIds.length === 0) {
+      return { addedCount: 0, skippedCount: 0, addedIds: [] };
+    }
+
+    const uniqueIds = Array.from(new Set(wordIds.filter(Boolean)));
+    const allVocab = this.getAllVocabulary();
+    const vocabMap = new Map(allVocab.map(v => [v.id, v]));
+
+    let urgentIds = new Set(this.getUrgentWordIds());
+    let added = new Set(this.getAddedLaterWordIds());
+    let demoted = new Set(this.getDemotedToLaterWordIds());
+    const progressMap = this.getAllWordProgress();
+    const rawList = this.getRawVocabularyList();
+    let rawChanged = false;
+    const nowIso = new Date().toISOString();
+
+    const addedIds = [];
+    let skippedCount = 0;
+
+    uniqueIds.forEach(id => {
+      const existing = vocabMap.get(id);
+      // すでに「すぐ覚える」または「覚える」に登録済みの場合は重複追加しない
+      if (existing && (existing.learningTarget === 'urgent' || existing.learningTarget === 'now')) {
+        skippedCount += 1;
+        return;
+      }
+
+      urgentIds.add(id);
+      added.add(id);
+      demoted.delete(id);
+
+      // 追加日時とDay-0忘却曲線スケジュールを記録（既存のaddedAtや学習履歴は上書きしない）
+      progressMap[id] = SrsService.createInitialSchedule(progressMap[id] || {}, id, nowIso);
+
+      const rawIdx = rawList.findIndex(v => v.id === id);
+      if (rawIdx !== -1) {
+        rawList[rawIdx] = {
+          ...rawList[rawIdx],
+          learningTarget: 'urgent',
+          textbookStatus: 'textbook'
+        };
+        rawChanged = true;
+      }
+
+      addedIds.push(id);
+    });
+
+    if (addedIds.length > 0) {
+      this.saveUrgentWordIds(Array.from(urgentIds));
+      this.setItem('mongol_app_added_later_words_v1', Array.from(added));
+      this.setItem('mongol_app_demoted_to_later_words_v1', Array.from(demoted));
+      localStorage.setItem(STORAGE_KEYS.WORD_PROGRESS, JSON.stringify(progressMap));
+      if (rawChanged) {
+        this.saveVocabulary(rawList);
+      }
+      this.clearVocabCache();
+
+      if (typeof SyncService !== 'undefined' && SyncService.notifyDataChanged) {
+        SyncService.notifyDataChanged();
+      }
+      try {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('mongol_app_vocab_target_changed', { detail: { wordIds: addedIds, target: 'urgent' } }));
+          window.dispatchEvent(new CustomEvent('mongol_app_added_words_updated', { detail: { wordIds: addedIds, action: 'bulk_urgent' } }));
+          window.dispatchEvent(new CustomEvent('mongol_app_storage_updated'));
+        }
+      } catch (_) {}
+    }
+
+    return {
+      addedCount: addedIds.length,
+      skippedCount,
+      addedIds
+    };
+  }
+
+  /**
+   * 学習用の優先度付きランダム並び替え（全モード共通出題エンジン）
+   * 1. 重複IDを排除
+   * 2. 短時間（5分以内）に直近学習した単語を後ろに回し連続出題を防止
+   * 3. 忘却曲線期限切れ（isOverdue）・誤答が多い単語・「すぐ覚える」の優先復習単語を上位に混ぜつつランダム性を維持
+   */
+  static prioritizeWordsForStudy(list = [], options = {}) {
+    if (!Array.isArray(list) || list.length === 0) return [];
+
+    // 重複排除
+    const seen = new Set();
+    const deduped = [];
+    for (const item of list) {
+      if (!item || !item.id) continue;
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      deduped.push(item);
+    }
+
+    const shuffleLocal = (arr) => {
+      const a = [...arr];
+      for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+      }
+      return a;
+    };
+
+    const nowMs = Date.now();
+    const cooldownMs = (options && options.cooldownMs) || (5 * 60 * 1000);
+
+    const isInCooldown = (w) => {
+      if (deduped.length <= 5) return false; // 単語数が少ない場合は除外/遅延を緩める
+      const recentMem = this._recentShownWords && this._recentShownWords[w.id];
+      if (recentMem && (nowMs - recentMem < cooldownMs)) return true;
+      if (w.lastLearnedAt) {
+        const t = new Date(w.lastLearnedAt).getTime();
+        if (!isNaN(t) && (nowMs - t < cooldownMs)) return true;
+      }
+      return false;
+    };
+
+    const tier1OverdueOrMistake = []; // 期限超過 / 誤答あり / すぐ覚える(要復習)
+    const tier2UrgentOrDue = [];      // すぐ覚える(未完了) / 今日復習 / 高リスク
+    const tier3NormalMix = [];        // 通常の「覚える」単語
+    const tier4Cooldown = [];         // 直近数分以内に回答した単語（後ろへ回す）
+
+    for (const w of deduped) {
+      if (isInCooldown(w)) {
+        tier4Cooldown.push(w);
+        continue;
+      }
+
+      const hasMistakes = Boolean((w.wrongCount && w.wrongCount > 0) || w.hasEverBeenMistaken);
+      const isUrgent = w.learningTarget === 'urgent' || w.isUrgentLearning;
+      const isOverdue = Boolean(w.isOverdue);
+      const isDue = Boolean(w.isDue);
+      const isHighRisk = Boolean(w.forgettingRisk >= 60);
+
+      if (isOverdue || (hasMistakes && w.srsLevel < 6) || (isUrgent && isDue)) {
+        tier1OverdueOrMistake.push(w);
+      } else if (isUrgent || isDue || isHighRisk) {
+        tier2UrgentOrDue.push(w);
+      } else {
+        tier3NormalMix.push(w);
+      }
+    }
+
+    // tier1, tier2, tier3 を各層ランダム化しつつ、すぐ覚える・覚えるの両方を自然に統合
+    const result = [
+      ...shuffleLocal(tier1OverdueOrMistake),
+      ...shuffleLocal(tier2UrgentOrDue),
+      ...shuffleLocal(tier3NormalMix),
+      ...shuffleLocal(tier4Cooldown)
+    ];
+
+    return result;
+  }
+
+  /**
+   * 今日の忘却曲線復習予定の単語リスト（復習期日が到来・超過している単語）
    */
   static getDueReviewWords() {
-    return this.getVocabulary().filter(v => v.srsLevel > 0 && v.isDue);
+    return this.getVocabulary().filter(v => (v.srsLevel > 0 || v.learningTarget === 'urgent') && v.isDue);
   }
 
   /**
@@ -859,69 +1092,108 @@ export class StorageService {
     localStorage.setItem(STORAGE_KEYS.VOCABULARY, JSON.stringify(items));
   }
 
-  static addVocabularyItem(item, target = 'now') {
-    const rawList = [];
-    try {
-      const data = localStorage.getItem(STORAGE_KEYS.VOCABULARY);
-      const parsed = data ? JSON.parse(data) : [];
-      rawList.push(...parsed);
-    } catch(e) {}
+  /**
+   * 単一単語を新規登録（ルールにより新規追加は自動的に「すぐ覚える」へ登録・重複防止・追加日時記録）
+   */
+  static addVocabularyItem(item, target = 'urgent') {
+    const effectiveTarget = (target === 'later') ? 'later' : 'urgent';
+    const existing = this.findDuplicateWord(item);
 
+    if (existing) {
+      if (existing.learningTarget === 'later' && effectiveTarget !== 'later') {
+        this.setWordLearningTarget(existing.id, effectiveTarget);
+        return { ...existing, learningTarget: effectiveTarget, _promotedFromExisting: true, _skippedDuplicate: false };
+      }
+      return { ...existing, _skippedDuplicate: true };
+    }
+
+    const rawList = this.getRawVocabularyList();
+    const nowIso = new Date().toISOString();
     const newItem = {
       ...item,
       id: item.id || `v_custom_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-      learningTarget: target,
-      textbookStatus: target === 'later' ? 'later' : 'textbook',
+      learningTarget: effectiveTarget,
+      textbookStatus: effectiveTarget === 'later' ? 'later' : 'textbook',
       wrongCount: item.wrongCount || 0,
       srsLevel: item.srsLevel || 0,
       isMastered: false,
-      createdAt: new Date().toISOString()
+      addedAt: nowIso,
+      createdAt: nowIso
     };
 
     rawList.unshift(newItem);
     this.saveVocabulary(rawList);
 
-    // ターゲット別の個別セットに反映
-    this.setWordLearningTarget(newItem.id, target);
+    if (effectiveTarget !== 'later') {
+      this.initializeWordSchedule(newItem.id, nowIso);
+    }
+    this.setWordLearningTarget(newItem.id, effectiveTarget);
 
     return newItem;
   }
 
-  static addVocabularyBatch(items, defaultTarget = 'now') {
-    const rawList = [];
-    try {
-      const data = localStorage.getItem(STORAGE_KEYS.VOCABULARY);
-      const parsed = data ? JSON.parse(data) : [];
-      rawList.push(...parsed);
-    } catch(e) {}
+  /**
+   * 複数単語を一括登録（ルールにより新規追加は自動的に「すぐ覚える」へ登録・重複防止・追加日時記録）
+   */
+  static addVocabularyBatch(items, defaultTarget = 'urgent') {
+    const fallbackTarget = (defaultTarget === 'later') ? 'later' : 'urgent';
+    const rawList = this.getRawVocabularyList();
+    const nowIso = new Date().toISOString();
 
-    const formatted = items.map(item => {
-      const target = item.learningTarget || defaultTarget || 'now';
-      return {
+    const formattedNew = [];
+    const promotedIds = [];
+    let skippedCount = 0;
+
+    items.forEach(item => {
+      const itemTarget = (item.learningTarget === 'later') ? 'later' : fallbackTarget;
+      const existing = this.findDuplicateWord(item) ||
+        formattedNew.find(f => this._cleanVocabKey(f.mongolian || f.dictForm) === this._cleanVocabKey(item.mongolian || item.dictForm) &&
+                               this._cleanVocabKey(f.japanese) === this._cleanVocabKey(item.japanese));
+
+      if (existing) {
+        if (existing.learningTarget === 'later' && itemTarget !== 'later' && !promotedIds.includes(existing.id)) {
+          promotedIds.push(existing.id);
+        } else {
+          skippedCount += 1;
+        }
+        return;
+      }
+
+      formattedNew.push({
         ...item,
-        id: item.id || `v_custom_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-        learningTarget: target,
-        textbookStatus: target === 'later' ? 'later' : 'textbook',
+        id: item.id || `v_custom_${Date.now()}_${Math.random().toString(36).substring(2, 6)}_${formattedNew.length}`,
+        learningTarget: itemTarget,
+        textbookStatus: itemTarget === 'later' ? 'later' : 'textbook',
         wrongCount: item.wrongCount || 0,
         srsLevel: item.srsLevel || 0,
         isMastered: false,
-        createdAt: new Date().toISOString()
-      };
+        addedAt: nowIso,
+        createdAt: nowIso
+      });
     });
 
-    const merged = [...formatted, ...rawList];
-    this.saveVocabulary(merged);
+    if (formattedNew.length > 0) {
+      const merged = [...formattedNew, ...rawList];
+      this.saveVocabulary(merged);
 
-    // 各アイテムのターゲット設定
-    formatted.forEach(item => {
-      this.setWordLearningTarget(item.id, item.learningTarget || defaultTarget || 'now');
-    });
+      formattedNew.forEach(item => {
+        if (item.learningTarget !== 'later') {
+          this.initializeWordSchedule(item.id, nowIso);
+        }
+        this.setWordLearningTarget(item.id, item.learningTarget);
+      });
+    }
 
-    return formatted.length;
+    if (promotedIds.length > 0) {
+      this.addWordsToUrgent(promotedIds);
+    }
+
+    return formattedNew.length + promotedIds.length;
   }
 
   static updateVocabularyItem(updated) {
-    const list = this.getVocabulary();
+    if (!updated || !updated.id) return false;
+    const list = this.getRawVocabularyList();
     const idx = list.findIndex(v => v.id === updated.id);
     if (idx !== -1) {
       list[idx] = { ...list[idx], ...updated };
@@ -932,7 +1204,7 @@ export class StorageService {
   }
 
   static deleteVocabularyItem(id) {
-    const list = this.getVocabulary().filter(v => v.id !== id);
+    const list = this.getRawVocabularyList().filter(v => v.id !== id);
     this.saveVocabulary(list);
   }
 
@@ -1959,17 +2231,18 @@ export class StorageService {
 
   // --- 日別統計・連続学習日数（ストリーク） ---
   static getDailyStats() {
+    const today = SrsService.getTodayString();
     try {
       const data = localStorage.getItem(STORAGE_KEYS.DAILY_STATS);
-      return data ? JSON.parse(data) : { streak: 1, lastStudyDate: new Date().toISOString().split('T')[0], todayCount: 0 };
+      return data ? JSON.parse(data) : { streak: 1, lastStudyDate: today, todayCount: 0 };
     } catch (e) {
-      return { streak: 1, lastStudyDate: new Date().toISOString().split('T')[0], todayCount: 0 };
+      return { streak: 1, lastStudyDate: today, todayCount: 0 };
     }
   }
 
   static incrementTodayCount(count = 1) {
     const stats = this.getDailyStats();
-    const today = new Date().toISOString().split('T')[0];
+    const today = SrsService.getTodayString();
     if (stats.lastStudyDate !== today) {
       stats.lastStudyDate = today;
       stats.todayCount = 0;
@@ -1980,16 +2253,18 @@ export class StorageService {
 
   static updateStreak() {
     const stats = this.getDailyStats();
-    const today = new Date().toISOString().split('T')[0];
-    const lastDate = stats.lastStudyDate;
+    const today = SrsService.getTodayString();
+    const lastDate = stats.lastStudyDate ? SrsService.toLocalDateString(stats.lastStudyDate) : null;
 
     if (!lastDate) {
       stats.streak = 1;
       stats.lastStudyDate = today;
       stats.todayCount = 0;
     } else if (lastDate !== today) {
-      const last = new Date(lastDate);
-      const now = new Date(today);
+      const [ly, lm, ld] = lastDate.split('-').map(Number);
+      const [ny, nm, nd] = today.split('-').map(Number);
+      const last = new Date(ly, lm - 1, ld);
+      const now = new Date(ny, nm - 1, nd);
       const diffDays = Math.round((now - last) / (1000 * 60 * 60 * 24));
 
       if (diffDays === 1) {
@@ -2022,10 +2297,13 @@ export class StorageService {
   // --- バックアップ（JSON） ---
   static exportAllDataJSON() {
     const payload = {
-      version: "2.0",
+      version: "2.1",
       exportDate: new Date().toISOString(),
-      vocabulary: this.getVocabulary(),
+      vocabulary: this.getRawVocabularyList(),
       wordProgress: this.getAllWordProgress(),
+      urgentWordIds: this.getUrgentWordIds(),
+      addedLaterWordIds: this.getAddedLaterWordIds(),
+      demotedToLaterWordIds: this.getDemotedToLaterWordIds(),
       grammar: this.getGrammar(),
       grammarQuizzes: this.getGrammarQuizzes(),
       declensionQuizzes: this.getDeclensionQuizzes(),
@@ -2051,6 +2329,15 @@ export class StorageService {
       }
       if (parsed.wordProgress && typeof parsed.wordProgress === 'object') {
         localStorage.setItem(STORAGE_KEYS.WORD_PROGRESS, JSON.stringify(parsed.wordProgress));
+      }
+      if (Array.isArray(parsed.urgentWordIds)) {
+        this.saveUrgentWordIds(parsed.urgentWordIds);
+      }
+      if (Array.isArray(parsed.addedLaterWordIds)) {
+        this.setItem('mongol_app_added_later_words_v1', parsed.addedLaterWordIds);
+      }
+      if (Array.isArray(parsed.demotedToLaterWordIds)) {
+        this.setItem('mongol_app_demoted_to_later_words_v1', parsed.demotedToLaterWordIds);
       }
       if (parsed.grammar && Array.isArray(parsed.grammar)) {
         this.saveGrammar(parsed.grammar);
@@ -2088,6 +2375,7 @@ export class StorageService {
       if (parsed.gameStats && typeof parsed.gameStats === 'object') {
         this.saveGameStats(parsed.gameStats);
       }
+      this.clearVocabCache();
       SyncService.triggerSync();
       return { success: true, count: parsed.vocabulary?.length || 0 };
     } catch (err) {

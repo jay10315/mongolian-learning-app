@@ -586,7 +586,10 @@ export class AuthService {
       s: {
         settings: settingsData ? JSON.parse(settingsData) : null,
         sunglasses: sunglassesData,
-        theme: themeData
+        theme: themeData,
+        addedLaterWords: JSON.parse(localStorage.getItem('mongol_app_added_later_words_v1') || '[]'),
+        demotedToLaterWords: JSON.parse(localStorage.getItem('mongol_app_demoted_to_later_words_v1') || '[]'),
+        urgentWords: JSON.parse(localStorage.getItem('mongol_app_urgent_words_v1') || '[]')
       },
       sb: sbConfig,
       t: Date.now()
@@ -841,6 +844,31 @@ export class AuthService {
             const mergedA = Array.from(new Set([...curA, ...a]));
             localStorage.setItem('mongol_app_added_later_words_v1', JSON.stringify(mergedA));
           }
+        }
+        if (sRaw.demotedToLaterWords || payload.demotedToLaterWords) {
+          const rawD = sRaw.demotedToLaterWords || payload.demotedToLaterWords;
+          const dList = typeof rawD === 'string' ? JSON.parse(rawD) : rawD;
+          if (Array.isArray(dList)) {
+            const curD = JSON.parse(localStorage.getItem('mongol_app_demoted_to_later_words_v1') || '[]');
+            const mergedD = Array.from(new Set([...curD, ...dList]));
+            localStorage.setItem('mongol_app_demoted_to_later_words_v1', JSON.stringify(mergedD));
+          }
+        }
+        if (sRaw.urgentWords || payload.urgentWords) {
+          const rawU = sRaw.urgentWords || payload.urgentWords;
+          const uList = typeof rawU === 'string' ? JSON.parse(rawU) : rawU;
+          if (Array.isArray(uList)) {
+            const curU = JSON.parse(localStorage.getItem('mongol_app_urgent_words_v1') || '[]');
+            const progMap = JSON.parse(localStorage.getItem('mongol_app_word_progress_v1') || '{}');
+            const mergedU = Array.from(new Set([...curU, ...uList])).filter(wId => {
+              const p = progMap[wId];
+              return !(p && (p.masteredUrgent || (p.consecutiveCorrect || 0) >= 3));
+            });
+            localStorage.setItem('mongol_app_urgent_words_v1', JSON.stringify(mergedU));
+          }
+        }
+        if (typeof StorageService !== 'undefined' && StorageService.clearVocabCache) {
+          StorageService.clearVocabCache();
         }
       } catch (_) {}
 

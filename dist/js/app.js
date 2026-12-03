@@ -230,24 +230,18 @@ class App {
       case 'genre_master':
         GenreWordMasterComponent.render(mainContainer, onNavigate);
         break;
+      case 'urgent_words':
       case 'active_words':
-        {
-          const Comp = (typeof LaterWordsComponent !== 'undefined' && LaterWordsComponent) ||
-                       (typeof window !== 'undefined' && window.LaterWordsComponent);
-          if (Comp && typeof Comp.render === 'function') {
-            Comp.render(mainContainer, onNavigate, { mode: 'active' });
-          } else {
-            console.error('[App] LaterWordsComponent is not defined');
-            mainContainer.innerHTML = '<div class="p-8 text-center text-red-500 font-bold">コンポーネント読み込みエラーが発生しました。再読み込みしてください。</div>';
-          }
-        }
-        break;
       case 'later_words':
         {
           const Comp = (typeof LaterWordsComponent !== 'undefined' && LaterWordsComponent) ||
                        (typeof window !== 'undefined' && window.LaterWordsComponent);
+          const defaultMode = this.currentTab === 'urgent_words'
+            ? 'urgent'
+            : (this.currentTab === 'active_words' ? 'active' : 'later');
+          const mode = (this.tabOptions && this.tabOptions.mode) ? this.tabOptions.mode : defaultMode;
           if (Comp && typeof Comp.render === 'function') {
-            Comp.render(mainContainer, onNavigate, { mode: 'later' });
+            Comp.render(mainContainer, onNavigate, { mode });
           } else {
             console.error('[App] LaterWordsComponent is not defined');
             mainContainer.innerHTML = '<div class="p-8 text-center text-red-500 font-bold">コンポーネント読み込みエラーが発生しました。再読み込みしてください。</div>';

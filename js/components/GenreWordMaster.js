@@ -2,7 +2,7 @@
 // 身体部位・学校文房具・衣類・食べ物・日用品家電・果物野菜・方位 の全7分野を完全網羅
 import { StorageService } from '../services/storage.js';
 import { SpeechService } from '../services/speech.js';
-import { SoundEffects, shuffleArray, isPronunciationCautionWord, getWordIllustrationHTML } from '../utils/helpers.js';
+import { SoundEffects, shuffleArray, isPronunciationCautionWord, getWordIllustrationHTML, renderWordMasteryProgressHTML } from '../utils/helpers.js';
 import { PenguinMascot } from './PenguinMascot.js';
 import { GamificationService } from '../services/gamification.js';
 
@@ -591,8 +591,10 @@ export class GenreWordMasterComponent {
       return;
     }
 
-    // 10問（または単語数上限）をシャッフル抽出
-    const shuffled = shuffleArray([...words]);
+    // 忘却曲線・誤答優先でシャッフル抽出
+    const shuffled = StorageService.prioritizeWordsForStudy
+      ? StorageService.prioritizeWordsForStudy(words)
+      : shuffleArray([...words]);
     const count = Math.min(10, shuffled.length);
     this.state.gameQuestions = shuffled.slice(0, count);
     this.state.gameCurrentIndex = 0;
@@ -602,6 +604,7 @@ export class GenreWordMasterComponent {
     this.state.gameCorrectCount = 0;
     this.state.mistakes = [];
     this.state.gameResults = [];
+    this.state.lastSrsUpdate = null;
     this.state.view = 'game';
 
     this.loadGameQuestion();
@@ -616,9 +619,11 @@ export class GenreWordMasterComponent {
 
     const qWord = this.state.gameQuestions[this.state.gameCurrentIndex];
     this.state.currentQuestion = qWord;
+    this.state.currentQuestionSessionKey = `gw_${Date.now()}_${this.state.gameCurrentIndex}_${qWord.id}`;
     this.state.hasAnswered = false;
     this.state.selectedChoice = null;
     this.state.isCorrect = false;
+    this.state.lastSrsUpdate = null;
 
     // 出題形式：50%で「モンゴル語 ➜ 日本語」、50%で「日本語 ➜ モンゴル語」
     const isMnToJa = Math.random() > 0.35;
@@ -768,6 +773,7 @@ export class GenreWordMasterComponent {
                   次へ進む →
                 </button>
               </div>
+              ${this.state.lastSrsUpdate && typeof renderWordMasteryProgressHTML === 'function' ? renderWordMasteryProgressHTML(this.state.lastSrsUpdate, currentQuestion, isCorrect) : ''}
               <div class="text-xs space-y-1">
                 <div><strong>正解:</strong> <span class="correct-answer-text font-black text-slate-900">${currentQuestion.mongolian}</span> ${(typeof isPronunciationCautionWord === 'function' && isPronunciationCautionWord(currentQuestion) && currentQuestion.pronunciation) ? `<span class="text-amber-700 font-bold ml-1">⚠️ [${currentQuestion.pronunciation}]</span>` : ''} = ${currentQuestion.japanese}</div>
                 ${currentQuestion.exampleMn ? `<div><strong>例文:</strong> ${currentQuestion.exampleMn} (${currentQuestion.exampleJa || ''})</div>` : ''}
@@ -880,10 +886,13 @@ export class GenreWordMasterComponent {
         }
       } catch (_) {}
 
-      // SRS忘却曲線進捗の更新（正解）＆3回正解克服連携
+      // SRS忘却曲線進捗の更新（正解）＆3回連続正解自動習得連携
       try {
         if (this.state.currentQuestion?.id) {
-          StorageService.recordWordAnswer(this.state.currentQuestion.id, true, 'good');
+          this.state.lastSrsUpdate = StorageService.recordWordAnswer(this.state.currentQuestion.id, true, 'good', {
+            mode: 'genre_master',
+            answerId: this.state.currentQuestionSessionKey
+          });
         }
       } catch (_) {}
     } else {
@@ -918,7 +927,10 @@ export class GenreWordMasterComponent {
       // SRS忘却曲線進捗の更新（不正解）
       try {
         if (this.state.currentQuestion?.id) {
-          StorageService.recordWordAnswer(this.state.currentQuestion.id, false, 'again');
+          this.state.lastSrsUpdate = StorageService.recordWordAnswer(this.state.currentQuestion.id, false, 'again', {
+            mode: 'genre_master',
+            answerId: this.state.currentQuestionSessionKey
+          });
         }
       } catch (_) {}
     }

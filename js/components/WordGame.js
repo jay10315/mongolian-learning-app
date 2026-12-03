@@ -679,6 +679,9 @@ export class WordGameComponent {
     if (filteredVocab.length < 4) {
       filteredVocab = [...vocabList];
     }
+    if (StorageService.prioritizeWordsForStudy) {
+      filteredVocab = StorageService.prioritizeWordsForStudy(filteredVocab);
+    }
 
     // ジャンル別プール構築
     let pool = [];
@@ -698,18 +701,18 @@ export class WordGameComponent {
       // 文法問題（文法テスト・格変化・助詞）
       pool = allGrammar.map(g => ({ ...g, _genre: 'grammar' }));
     } else {
-      // ミックス: 日本語訳、モンゴル語訳、イラスト当て、文法の全ジャンル均等混合
-      const jaPool = shuffleArray(filteredVocab).slice(0, 35).map(v => ({ ...v, _genre: 'ja_meaning' }));
-      const mnPool = shuffleArray(filteredVocab).slice(0, 35).map(v => ({ ...v, _genre: 'mn_translation' }));
+      // ミックス: 日本語訳、モンゴル語訳、イラスト当て、文法の全ジャンル均等混合（優先単語を確実に含む）
+      const prioritizedJa = filteredVocab.slice(0, 35).map(v => ({ ...v, _genre: 'ja_meaning' }));
+      const prioritizedMn = filteredVocab.slice(0, 35).map(v => ({ ...v, _genre: 'mn_translation' }));
       const visPool = shuffleArray(illustrationQuizzes).slice(0, 20).map(iq => ({ ...iq, _genre: 'visual' }));
       const grPool = shuffleArray(allGrammar).slice(0, 20).map(g => ({ ...g, _genre: 'grammar' }));
-      pool = [...jaPool, ...mnPool, ...visPool, ...grPool];
+      pool = [...prioritizedJa, ...prioritizedMn, ...visPool, ...grPool];
     }
 
-    // 一度間違えた単語（wrongCount > 0 または hasMistake）を忘却曲線に基づき出題プールで優先頻出化
-    const mistakePool = pool.filter(item => Boolean((item.wrongCount && item.wrongCount > 0) || item.hasMistake));
-    const normalPool = pool.filter(item => !Boolean((item.wrongCount && item.wrongCount > 0) || item.hasMistake));
-    this.state.questionsPool = [...shuffleArray(mistakePool), ...shuffleArray(normalPool)];
+    // 忘却曲線期限切れ・誤答あり・すぐ覚える単語を優先配置しつつランダム出題
+    const priorityPool = pool.filter(item => Boolean(item.isOverdue || item.learningTarget === 'urgent' || (item.wrongCount && item.wrongCount > 0) || item.hasMistake));
+    const normalPool = pool.filter(item => !Boolean(item.isOverdue || item.learningTarget === 'urgent' || (item.wrongCount && item.wrongCount > 0) || item.hasMistake));
+    this.state.questionsPool = [...shuffleArray(priorityPool), ...shuffleArray(normalPool)];
     this.state.currentQuestionIndex = 0;
     this.state.score = 0;
     this.state.combo = 0;
@@ -1999,12 +2002,14 @@ export class WordGameComponent {
         choices: this.state.choices ? [...this.state.choices] : null
       });
 
-      // 正解時に該当単語・問題を「覚えた」と判定して間違いリストから消去
+      // 正解時に該当単語・問題を共通SRS忘却曲線＆3連続習得判定へ記録
       try {
         if (genre === 'grammar') {
           StorageService.resolveMistakeByQuestion(q.question, correctDisplay);
         } else {
-          if (q.id) StorageService.recordWordAnswer(q.id, true);
+          if (q.id) {
+            this.state.lastSrsUpdate = StorageService.recordWordAnswer(q.id, true, 'good', { mode: `word_game_${genre}` });
+          }
           StorageService.resolveMistakesForWord(q.id, q);
         }
       } catch (_) {}
@@ -2059,6 +2064,9 @@ export class WordGameComponent {
           });
         } else {
           const d = getWordGrammarDetails(q);
+          if (q.id) {
+            this.state.lastSrsUpdate = StorageService.recordWordAnswer(q.id, false, 'again', { mode: `word_game_${genre}` });
+          }
           StorageService.recordMistake({
             wordId: q.id || null,
             question: `【単語ゲーム】${d.dictForm || q.mongolian} の意味`,

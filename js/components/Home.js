@@ -28,6 +28,7 @@ export class HomeComponent {
 
     // SRS忘却曲線データ（正式登録単語のみを対象に集計・あとで覚える単語は完全除外）
     const urgentWords = StorageService.getUrgentWords ? StorageService.getUrgentWords() : [];
+    const nowWords = StorageService.getNowWords ? StorageService.getNowWords() : vocabList;
     const dueWords = StorageService.getDueReviewWords();
     const highRiskWords = StorageService.getHighRiskWords();
     const studiedWords = vocabList.filter(v => v.srsLevel > 0);
@@ -188,13 +189,13 @@ export class HomeComponent {
                   </span>
                 </div>
                 <p class="text-xs text-slate-600 leading-relaxed">
-                  ${urgentWords.length > 0 ? '最優先で覚えたい単語です。他の単語と混ぜずに、この枠だけで集中特訓して確実に記憶定着させます。' : 'すぐ覚える単語は登録されていません。教材管理から最優先単語を登録できます。'}
+                  ${urgentWords.length > 0 ? '新規追加された学習単語です。全テストでも優先出題され、3回連続正解で「📚 覚える」へ自動習得されます。' : 'すぐ覚える単語は0件です。「あとで覚える」や教材管理から追加できます。'}
                 </p>
                 ${urgentWords.length > 0 ? `
                   <div class="flex flex-wrap gap-1 mt-2">
                     ${urgentWords.slice(0, 3).map(w => `
                       <span class="inline-block bg-white/90 border border-amber-300 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold text-amber-900 truncate max-w-[90px]">
-                        ${w.mongolian || ''}
+                        ${w.mongolian || ''} (${Math.min(3, w.consecutiveCorrect || 0)}/3)
                       </span>
                     `).join('')}
                     ${urgentWords.length > 3 ? `<span class="text-[10px] text-amber-700 font-bold self-center">+${urgentWords.length - 3}</span>` : ''}
@@ -330,36 +331,47 @@ export class HomeComponent {
             </div>
           </div>
 
-          <!-- 主要指標カード（正式登録単語数と「あとで覚える単語」を完全に分離） -->
-          <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5 sm:gap-3 pt-2">
-            <div class="p-3 bg-slate-50 hover:bg-slate-100/80 border border-slate-200 rounded-xl flex flex-col justify-between cursor-pointer transition-all group shadow-2xs" id="home-card-active-words" data-target="active_words" title="タップして「今覚える単語」画面へ">
+          <!-- 主要指標カード（3カテゴリー分離・出題対象・保管庫・正答率） -->
+          <div class="grid grid-cols-2 sm:grid-cols-6 gap-2.5 sm:gap-3 pt-2">
+            <div class="p-3 bg-gradient-to-br from-amber-50 to-orange-50 hover:from-amber-100 hover:to-orange-100 border border-amber-300 rounded-xl flex flex-col justify-between cursor-pointer transition-all group shadow-2xs" id="home-card-urgent-words" data-target="urgent_words" title="タップして「すぐ覚える」単語一覧へ">
               <div>
-                <div class="text-[11px] text-slate-500 font-bold flex items-center justify-between">
-                  <span>正式な登録単語数</span>
-                  <span class="text-[10px] text-slate-400 group-hover:translate-x-0.5 transition-transform">→</span>
+                <div class="text-[11px] text-amber-950 font-bold flex items-center justify-between">
+                  <span>⚡ すぐ覚える</span>
+                  <span class="text-[10px] text-amber-700 group-hover:translate-x-0.5 transition-transform">→</span>
                 </div>
-                <div class="text-base sm:text-lg font-black text-slate-900 mt-0.5">${totalWords} <span class="text-xs font-normal text-slate-400">語</span></div>
+                <div class="text-base sm:text-lg font-black text-amber-700 mt-0.5">${urgentWords.length} <span class="text-xs font-normal text-amber-600">語</span></div>
               </div>
-              <div class="text-[10px] text-emerald-600 font-bold mt-1">✓ 全ゲーム出題対象（タップで一覧）</div>
+              <div class="text-[10px] text-amber-800 font-bold mt-1">🔥 3回連続で「覚える」へ</div>
             </div>
 
-            <div class="p-3 bg-amber-50/80 hover:bg-amber-100/70 border border-amber-200 rounded-xl flex flex-col justify-between cursor-pointer transition-all group shadow-2xs" id="home-card-later-words" data-target="later_words" title="タップして「あとで覚える単語」画面へ">
+            <div class="p-3 bg-emerald-50/70 hover:bg-emerald-100/70 border border-emerald-200 rounded-xl flex flex-col justify-between cursor-pointer transition-all group shadow-2xs" id="home-card-active-words" data-target="active_words" title="タップして「覚える」単語一覧へ">
               <div>
-                <div class="text-[11px] text-amber-900 font-bold flex items-center justify-between">
-                  <span>あとで覚える単語</span>
-                  <span class="text-[10px] text-amber-600 group-hover:translate-x-0.5 transition-transform">→</span>
+                <div class="text-[11px] text-emerald-950 font-bold flex items-center justify-between">
+                  <span>📚 覚える（習得）</span>
+                  <span class="text-[10px] text-emerald-600 group-hover:translate-x-0.5 transition-transform">→</span>
                 </div>
-                <div class="text-base sm:text-lg font-black text-amber-700 mt-0.5">${laterWordsCount} <span class="text-xs font-normal text-amber-600/70">語</span></div>
+                <div class="text-base sm:text-lg font-black text-emerald-800 mt-0.5">${nowWords.length} <span class="text-xs font-normal text-emerald-600">語</span></div>
               </div>
-              <div class="text-[10px] text-amber-800 font-semibold mt-1">⏳ 保管中（出題除外）</div>
+              <div class="text-[10px] text-emerald-700 font-bold mt-1">✓ 長期忘却曲線復習中</div>
+            </div>
+
+            <div class="p-3 bg-slate-50 hover:bg-slate-100/80 border border-slate-200 rounded-xl flex flex-col justify-between cursor-pointer transition-all group shadow-2xs" id="home-card-later-words" data-target="later_words" title="タップして「あとで覚える」画面（一括追加）へ">
+              <div>
+                <div class="text-[11px] text-slate-700 font-bold flex items-center justify-between">
+                  <span>⏳ あとで覚える</span>
+                  <span class="text-[10px] text-slate-500 group-hover:translate-x-0.5 transition-transform">→</span>
+                </div>
+                <div class="text-base sm:text-lg font-black text-slate-800 mt-0.5">${laterWordsCount} <span class="text-xs font-normal text-slate-500">語</span></div>
+              </div>
+              <div class="text-[10px] text-slate-500 font-semibold mt-1">＋ タップで一括追加</div>
             </div>
 
             <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl flex flex-col justify-between">
               <div>
-                <div class="text-[11px] text-slate-500 font-bold">登録文法数</div>
-                <div class="text-base sm:text-lg font-black text-slate-900 mt-0.5">${totalGrammar} <span class="text-xs font-normal text-slate-400">課</span></div>
+                <div class="text-[11px] text-slate-500 font-bold">出題対象合計</div>
+                <div class="text-base sm:text-lg font-black text-slate-900 mt-0.5">${totalWords} <span class="text-xs font-normal text-slate-400">語</span></div>
               </div>
-              <div class="text-[10px] text-slate-400 font-medium mt-1">体系的文法レッスン</div>
+              <div class="text-[10px] text-slate-400 font-medium mt-1">すぐ覚える＋覚える</div>
             </div>
 
             <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl flex flex-col justify-between">
@@ -370,12 +382,12 @@ export class HomeComponent {
               <div class="text-[10px] text-slate-400 font-medium mt-1">${totalCorrect} / ${totalAnswered} 問正答</div>
             </div>
 
-            <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl flex flex-col justify-between col-span-2 sm:col-span-1">
+            <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl flex flex-col justify-between">
               <div>
                 <div class="text-[11px] text-slate-500 font-bold">学習継続日数</div>
                 <div class="text-base sm:text-lg font-black text-slate-900 mt-0.5">${streakDays} <span class="text-xs font-normal text-slate-400">日連続</span></div>
               </div>
-              <div class="text-[10px] text-orange-500 font-bold mt-1">🔥 継続中</div>
+              <div class="text-[10px] text-orange-500 font-bold mt-1">🔥 ${totalGrammar}課文法収録</div>
             </div>
           </div>
         </div>

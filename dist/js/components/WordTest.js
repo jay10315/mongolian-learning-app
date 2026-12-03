@@ -2,7 +2,7 @@
 import { StorageService } from '../services/storage.js';
 import { SpeechService } from '../services/speech.js';
 import { CyrillicKeyboard } from './CyrillicKeyboard.js';
-import { isFuzzyMatch, isVerb, getWordGrammarDetails, isWordAnswerMatch, renderGrammarExplanationHTML, renderChoiceExplanationsHTML, renderReviewToggleButtonHTML, bindReviewToggleButtons, shuffleArray, SoundEffects, SPECIAL_CYRILLIC_BAR, isPronunciationCautionWord, renderCyrillicInputAssistantHTML, bindCyrillicInputAssistant, scrollToQuizTop } from '../utils/helpers.js';
+import { isFuzzyMatch, isVerb, getWordGrammarDetails, isWordAnswerMatch, renderGrammarExplanationHTML, renderChoiceExplanationsHTML, renderReviewToggleButtonHTML, bindReviewToggleButtons, shuffleArray, SoundEffects, SPECIAL_CYRILLIC_BAR, isPronunciationCautionWord, renderCyrillicInputAssistantHTML, bindCyrillicInputAssistant, scrollToQuizTop, renderWordMasteryBadgeHTML, renderWordMasteryProgressHTML } from '../utils/helpers.js';
 import { GamificationService } from '../services/gamification.js';
 import { PenguinMascot } from './PenguinMascot.js';
 
@@ -292,10 +292,14 @@ export class WordTestComponent {
       return;
     }
 
-    // 一度間違えた単語を忘却曲線の高頻度出題として優先配置
-    const mistakeItems = list.filter(v => Boolean((v.wrongCount && v.wrongCount > 0) || v.hasMistake));
-    const normalItems = list.filter(v => !Boolean((v.wrongCount && v.wrongCount > 0) || v.hasMistake));
-    list = [...shuffleArray(mistakeItems), ...shuffleArray(normalItems)];
+    // 忘却曲線期限切れ・誤答あり・すぐ覚える単語を優先しつつランダム統合出題（短時間重複防止）
+    if (StorageService.prioritizeWordsForStudy) {
+      list = StorageService.prioritizeWordsForStudy(list);
+    } else {
+      const mistakeItems = list.filter(v => Boolean((v.wrongCount && v.wrongCount > 0) || v.hasMistake));
+      const normalItems = list.filter(v => !Boolean((v.wrongCount && v.wrongCount > 0) || v.hasMistake));
+      list = [...shuffleArray(mistakeItems), ...shuffleArray(normalItems)];
+    }
 
     const count = this.state.settings.count === 'all' ? list.length : Math.min(this.state.settings.count, list.length);
     GamificationService.resetSessionCombo();
@@ -316,6 +320,7 @@ export class WordTestComponent {
     this.state.currentIndex = index;
     const q = this.state.questions[index];
     this.state.currentQuestion = q;
+    this.state.currentQuestionSessionKey = `wt_${Date.now()}_${index}_${q ? q.id : 'x'}`;
     this.state.userAnswer = '';
     this.state.selectedChoice = null;
     this.state.hasAnswered = false;
@@ -481,6 +486,9 @@ export class WordTestComponent {
 
         <!-- 問題カード -->
         <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm text-center relative overflow-hidden">
+          <div class="flex items-center justify-center gap-2 mb-1.5">
+            ${typeof renderWordMasteryBadgeHTML === 'function' ? renderWordMasteryBadgeHTML(q) : ''}
+          </div>
           <div class="text-xs font-bold text-slate-400 mb-1">${questionPrompt}</div>
           
           <!-- メイン問題文 -->
@@ -569,14 +577,7 @@ export class WordTestComponent {
                 </span>
               </div>
 
-              ${this.state.lastSrsUpdate ? `
-                <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold mb-2 ${
-                  this.state.isCorrect ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'
-                }">
-                  <span>${this.state.isCorrect ? '📈' : '📉'}</span>
-                  <span>習熟度: Lv.${this.state.lastSrsUpdate.srsLevel} (${this.state.isCorrect ? `${this.state.lastSrsUpdate.intervalDays}日後に再復習` : '明日再復習'})</span>
-                </div>
-              ` : ''}
+              ${this.state.lastSrsUpdate ? (typeof renderWordMasteryProgressHTML === 'function' ? renderWordMasteryProgressHTML(this.state.lastSrsUpdate, q, this.state.isCorrect) : '') : ''}
 
               <!-- 6項目完全網羅解説カード（辞書形・語幹・意味・過程の明確化） -->
               ${renderGrammarExplanationHTML({
@@ -780,6 +781,7 @@ export class WordTestComponent {
   }
 
   static submitAnswer(userAnswer, isCorrect) {
+    if (this.state.hasAnswered) return;
     const q = this.state.currentQuestion;
     const mode = this.state.settings.mode;
     const details = getWordGrammarDetails(q);
@@ -801,8 +803,11 @@ export class WordTestComponent {
     this.state.userAnswer = userAnswer;
     this.state.isCorrect = isCorrect;
 
-    // SRS忘却曲線進捗の更新（正解・不正解とも記録）
-    const updatedSrs = StorageService.recordWordAnswer(q.id, isCorrect);
+    // SRS忘却曲線進捗の更新（全モード共通・二重送信防止・3連続正解で自動習得移動）
+    const updatedSrs = StorageService.recordWordAnswer(q.id, isCorrect, 'good', {
+      mode: `word_test_${mode}`,
+      answerId: this.state.currentQuestionSessionKey
+    });
     this.state.lastSrsUpdate = updatedSrs;
 
     // 効果音

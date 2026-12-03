@@ -1,7 +1,7 @@
 // 日本語訳専用テストコンポーネント（モンゴル語 → 日本語 記述・4択テスト）
 import { StorageService } from '../services/storage.js';
 import { SpeechService } from '../services/speech.js';
-import { isWordAnswerMatch, getWordGrammarDetails, renderGrammarExplanationHTML, renderChoiceExplanationsHTML, shuffleArray, SoundEffects, isPronunciationCautionWord, scrollToQuizTop } from '../utils/helpers.js';
+import { isWordAnswerMatch, getWordGrammarDetails, renderGrammarExplanationHTML, renderChoiceExplanationsHTML, shuffleArray, SoundEffects, isPronunciationCautionWord, scrollToQuizTop, renderWordMasteryBadgeHTML, renderWordMasteryProgressHTML } from '../utils/helpers.js';
 import { GamificationService } from '../services/gamification.js';
 import { PenguinMascot } from './PenguinMascot.js';
 
@@ -218,10 +218,14 @@ export class JapaneseTestComponent {
       return;
     }
 
-    // 一度間違えた単語を忘却曲線の高頻度出題として優先配置
-    const mistakeItems = list.filter(v => Boolean((v.wrongCount && v.wrongCount > 0) || v.hasMistake));
-    const normalItems = list.filter(v => !Boolean((v.wrongCount && v.wrongCount > 0) || v.hasMistake));
-    list = [...shuffleArray(mistakeItems), ...shuffleArray(normalItems)];
+    // 忘却曲線期限切れ・誤答あり・すぐ覚える単語を優先しつつランダム統合出題（短時間重複防止）
+    if (StorageService.prioritizeWordsForStudy) {
+      list = StorageService.prioritizeWordsForStudy(list);
+    } else {
+      const mistakeItems = list.filter(v => Boolean((v.wrongCount && v.wrongCount > 0) || v.hasMistake));
+      const normalItems = list.filter(v => !Boolean((v.wrongCount && v.wrongCount > 0) || v.hasMistake));
+      list = [...shuffleArray(mistakeItems), ...shuffleArray(normalItems)];
+    }
     GamificationService.resetSessionCombo();
     this.state.sessionScore = 0;
     this.state.sessionXp = 0;
@@ -242,6 +246,7 @@ export class JapaneseTestComponent {
     this.state.currentIndex = index;
     const q = this.state.questions[index];
     this.state.currentQuestion = q;
+    this.state.currentQuestionSessionKey = `jt_${Date.now()}_${index}_${q ? q.id : 'x'}`;
     this.state.userAnswer = '';
     this.state.hasAnswered = false;
     this.state.isCorrect = false;
@@ -300,6 +305,9 @@ export class JapaneseTestComponent {
 
         <!-- 問題カード（モンゴル語表示） -->
         <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm text-center relative overflow-hidden space-y-2">
+          <div class="flex items-center justify-center gap-2">
+            ${typeof renderWordMasteryBadgeHTML === 'function' ? renderWordMasteryBadgeHTML(q) : ''}
+          </div>
           <div class="text-xs font-bold text-slate-400">
             ${isV ? (verbForm === 'dict' ? '動詞の【辞書形（〜х）】を見て【日本語訳（意味）】を答えてください' : '動詞の【語幹】を見て【日本語訳（意味）】を答えてください') : 'モンゴル語を見て【日本語訳（意味）】を答えてください'}
           </div>
@@ -379,14 +387,7 @@ export class JapaneseTestComponent {
                 <span class="text-2xl">${this.state.isCorrect ? '⭕ 正解！' : '❌ 不正解'}</span>
               </div>
 
-              ${this.state.lastSrsUpdate ? `
-                <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold mb-2 ${
-                  this.state.isCorrect ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'
-                }">
-                  <span>${this.state.isCorrect ? '📈' : '📉'}</span>
-                  <span>習熟度: Lv.${this.state.lastSrsUpdate.srsLevel} (${this.state.isCorrect ? `${this.state.lastSrsUpdate.intervalDays}日後に再復習` : '明日再復習'})</span>
-                </div>
-              ` : ''}
+              ${this.state.lastSrsUpdate ? (typeof renderWordMasteryProgressHTML === 'function' ? renderWordMasteryProgressHTML(this.state.lastSrsUpdate, q, this.state.isCorrect) : '') : ''}
 
               <!-- 6項目完全網羅解説カード（正解・語幹・辞書形・意味・文法・過程） -->
               ${renderGrammarExplanationHTML({
@@ -561,6 +562,7 @@ export class JapaneseTestComponent {
   }
 
   static submitAnswer(userAnswer, isCorrect) {
+    if (this.state.hasAnswered) return;
     const q = this.state.currentQuestion;
     const details = getWordGrammarDetails(q);
     const isV = details.isVerb;
@@ -569,8 +571,11 @@ export class JapaneseTestComponent {
     this.state.userAnswer = userAnswer;
     this.state.isCorrect = isCorrect;
 
-    // SRS忘却曲線進捗の更新
-    const updatedSrs = StorageService.recordWordAnswer(q.id, isCorrect);
+    // SRS忘却曲線進捗の更新（全モード共通・二重送信防止・3連続正解で自動習得移動）
+    const updatedSrs = StorageService.recordWordAnswer(q.id, isCorrect, 'good', {
+      mode: `japanese_test_${this.state.settings.mode}`,
+      answerId: this.state.currentQuestionSessionKey
+    });
     this.state.lastSrsUpdate = updatedSrs;
 
     // 効果音

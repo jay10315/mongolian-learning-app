@@ -384,23 +384,28 @@ export class SyncService {
           const localMap = JSON.parse(localStorage.getItem('mongol_app_word_progress_v1') || '{}');
           rows.forEach(r => {
             const existing = localMap[r.word_id];
-            // 更新日時または学習回数が進んでいる方を採用
-            if (!existing || new Date(r.updated_at) >= new Date(existing.updatedAt || 0)) {
+            // 更新日時または学習回数が進んでいる方を採用しつつ、addedAtやconsecutiveCorrect等の拡張メタデータを保護
+            const isRemoteNewer = !existing || new Date(r.updated_at) > new Date(existing.updatedAt || 0) || (r.study_count || 0) > (existing.studyCount || 0);
+            if (isRemoteNewer) {
               localMap[r.word_id] = {
+                ...(existing || {}),
                 wordId: r.word_id,
                 srsLevel: r.srs_level,
                 intervalDays: r.interval_days,
                 nextReviewDate: r.next_review_date,
                 lastLearnedAt: r.last_learned_at,
-                studyCount: r.study_count,
-                correctCount: r.correct_count,
-                wrongCount: r.wrong_count,
+                studyCount: Math.max(r.study_count || 0, existing?.studyCount || 0),
+                correctCount: Math.max(r.correct_count || 0, existing?.correctCount || 0),
+                wrongCount: Math.max(r.wrong_count || 0, existing?.wrongCount || 0),
                 accuracy: r.accuracy,
                 updatedAt: r.updated_at
               };
             }
           });
           localStorage.setItem('mongol_app_word_progress_v1', JSON.stringify(localMap));
+          if (typeof StorageService !== 'undefined' && StorageService.clearVocabCache) {
+            StorageService.clearVocabCache();
+          }
         }
       }
     } catch (e) {
@@ -507,10 +512,30 @@ export class SyncService {
             localStorage.setItem('mongol_app_mistakes_v1', JSON.stringify(currentMistakes));
           }
 
-          // 単語進捗の復元（両キー対応）
+          // 単語進捗の復元（両キー対応・addedAtや連続正解数を保護マージ）
           if (snap.wordProgress && typeof snap.wordProgress === 'object') {
             const curProg = JSON.parse(localStorage.getItem('mongol_app_word_progress_v1') || '{}');
-            Object.assign(curProg, snap.wordProgress);
+            Object.entries(snap.wordProgress).forEach(([wId, incP]) => {
+              const localP = curProg[wId];
+              if (!localP) {
+                curProg[wId] = incP;
+              } else {
+                const incUpdated = new Date(incP.updatedAt || 0).getTime();
+                const locUpdated = new Date(localP.updatedAt || 0).getTime();
+                const useInc = incUpdated > locUpdated || (incP.studyCount || 0) > (localP.studyCount || 0);
+                const base = useInc ? { ...localP, ...incP } : { ...incP, ...localP };
+                // 最古のaddedAtを確実に保持
+                if (localP.addedAt && incP.addedAt) {
+                  base.addedAt = new Date(localP.addedAt) <= new Date(incP.addedAt) ? localP.addedAt : incP.addedAt;
+                } else {
+                  base.addedAt = localP.addedAt || incP.addedAt || null;
+                }
+                base.studyCount = Math.max(localP.studyCount || 0, incP.studyCount || 0);
+                base.correctCount = Math.max(localP.correctCount || 0, incP.correctCount || 0);
+                base.wrongCount = Math.max(localP.wrongCount || 0, incP.wrongCount || 0);
+                curProg[wId] = base;
+              }
+            });
             localStorage.setItem('mongol_app_word_progress_v1', JSON.stringify(curProg));
           }
           if (snap.srsProgress && typeof snap.srsProgress === 'object') {
@@ -578,6 +603,38 @@ export class SyncService {
             const currentDemoted = JSON.parse(localStorage.getItem('mongol_app_demoted_to_later_words_v1') || '[]');
             const mergedDemoted = Array.from(new Set([...currentDemoted, ...snap.demotedToLaterWords]));
             localStorage.setItem('mongol_app_demoted_to_later_words_v1', JSON.stringify(mergedDemoted));
+          }
+
+          // すぐ覚える単語のクラウド同期マージ（3回連続正解で習得済みの単語は戻さない）
+          if (Array.isArray(snap.urgentWords) && snap.urgentWords.length > 0) {
+            const curUrgent = JSON.parse(localStorage.getItem('mongol_app_urgent_words_v1') || '[]');
+            const curProgMap = JSON.parse(localStorage.getItem('mongol_app_word_progress_v1') || '{}');
+            const curDemotedSet = new Set(JSON.parse(localStorage.getItem('mongol_app_demoted_to_later_words_v1') || '[]'));
+            const mergedUrgent = Array.from(new Set([...curUrgent, ...snap.urgentWords])).filter(wId => {
+              if (curDemotedSet.has(wId)) return false;
+              const p = curProgMap[wId];
+              if (p && (p.masteredUrgent || (p.consecutiveCorrect || 0) >= 3)) return false;
+              return true;
+            });
+            localStorage.setItem('mongol_app_urgent_words_v1', JSON.stringify(mergedUrgent));
+          }
+
+          // カスタム登録単語のクラウド同期マージ
+          if (Array.isArray(snap.customVocabulary) && snap.customVocabulary.length > 0) {
+            try {
+              const curVocab = JSON.parse(localStorage.getItem('mongol_app_vocabulary_v9') || '[]');
+              if (Array.isArray(curVocab)) {
+                const existingIds = new Set(curVocab.map(v => v.id));
+                const toAdd = snap.customVocabulary.filter(v => v && v.id && !existingIds.has(v.id));
+                if (toAdd.length > 0) {
+                  localStorage.setItem('mongol_app_vocabulary_v9', JSON.stringify([...toAdd, ...curVocab]));
+                }
+              }
+            } catch (_) {}
+          }
+
+          if (typeof StorageService !== 'undefined' && StorageService.clearVocabCache) {
+            StorageService.clearVocabCache();
           }
 
           try {
@@ -714,6 +771,10 @@ export class SyncService {
 
     // 5. 万能スナップショットのUPSERT（全学習データまるごと即時同期フォールバック）
     try {
+      const rawVocabForSnap = JSON.parse(localStorage.getItem('mongol_app_vocabulary_v9') || '[]');
+      const customVocabForSnap = Array.isArray(rawVocabForSnap)
+        ? rawVocabForSnap.filter(v => v && v.id && String(v.id).startsWith('v_custom_'))
+        : [];
       const fullSnapshot = {
         user_id: user.id,
         username: user.username,
@@ -729,7 +790,9 @@ export class SyncService {
           penguinMascot: JSON.parse(localStorage.getItem('mongol_app_penguin_mascot_v1') || '{}'),
           history: JSON.parse(localStorage.getItem('mongol_app_history_v1') || '[]'),
           addedLaterWords: JSON.parse(localStorage.getItem('mongol_app_added_later_words_v1') || '[]'),
-          demotedToLaterWords: JSON.parse(localStorage.getItem('mongol_app_demoted_to_later_words_v1') || '[]')
+          demotedToLaterWords: JSON.parse(localStorage.getItem('mongol_app_demoted_to_later_words_v1') || '[]'),
+          urgentWords: JSON.parse(localStorage.getItem('mongol_app_urgent_words_v1') || '[]'),
+          customVocabulary: customVocabForSnap
         }
       };
       await fetch(`${url}/rest/v1/user_sync_snapshot`, {

@@ -120,7 +120,9 @@ export class SpellingGameComponent {
       pool = rawVocab.filter(w => w.mongolian && w.japanese);
     }
 
-    const shuffled = shuffleArray([...pool]);
+    const shuffled = StorageService.prioritizeWordsForStudy
+      ? StorageService.prioritizeWordsForStudy(pool)
+      : shuffleArray([...pool]);
     this.state.questions = shuffled.slice(0, 10);
     if (this.state.questions.length === 0) {
       this.state.questions = [
@@ -957,6 +959,7 @@ export class SpellingGameComponent {
   // 正解・誤答・タイムアウト（演出）
   // ==========================================
   static onCorrectAnswer() {
+    if (this.state.hasAnswered) return;
     this.stopFallTimer();
     this.state.hasAnswered = true;
     this.state.isMistake = false;
@@ -964,6 +967,12 @@ export class SpellingGameComponent {
     if (this.state.combo > this.state.maxCombo) {
       this.state.maxCombo = this.state.combo;
     }
+
+    try {
+      if (this.state.currentWord && this.state.currentWord.id) {
+        StorageService.recordWordAnswer(this.state.currentWord.id, true, 'good', { mode: 'spelling' });
+      }
+    } catch (_) {}
 
     // スコア加算
     const pts = 10 + Math.min(this.state.combo * 2, 20);
@@ -1065,6 +1074,7 @@ export class SpellingGameComponent {
   }
 
   static onFishEscaped() {
+    if (this.state.hasAnswered) return;
     this.state.hasAnswered = true;
     this.state.isFishEscaped = true;
     this.state.combo = 0;
@@ -1082,7 +1092,11 @@ export class SpellingGameComponent {
         ? (this.state.placedLetters || []).map(l => l.char).join('')
         : (this.state.typedLetters || []).join('');
       try {
+        if (w.id) {
+          StorageService.recordWordAnswer(w.id, false, 'again', { mode: 'spelling' });
+        }
         StorageService.recordMistake({
+          wordId: w.id || null,
           question: `【スペリング】${w.japanese}`,
           userAnswer: userText || '(時間切れ)',
           correctAnswer: w.dictForm || w.mongolian,

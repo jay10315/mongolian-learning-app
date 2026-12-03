@@ -2,7 +2,7 @@
 // SuperMemo SM-2 および FSRS (Free Spaced Repetition Scheduler) の原理に基づく実装
 
 export class SrsService {
-  // 復習間隔テーブル（日数）: レベル0(未学習)〜レベル8+(完全習得)
+  // 復習間隔テーブル（日数）: 追加当日(0) -> 1日後 -> 3日後 -> 7日後 -> 14日後 -> 30日後 -> 60 -> 90 -> 180
   static INTERVALS = [0, 1, 3, 7, 14, 30, 60, 90, 180];
 
   // 習熟度ラベル定義
@@ -18,28 +18,17 @@ export class SrsService {
   ];
 
   /**
-   * 単語のSRS進捗データを初期化または正規化
+   * ユーザーのローカルタイムゾーンでの YYYY-MM-DD 文字列を取得
    */
-  static normalizeProgress(prog = {}, wordId = '') {
-    return {
-      wordId: prog.wordId || wordId,
-      srsLevel: typeof prog.srsLevel === 'number' ? prog.srsLevel : 0,
-      intervalDays: typeof prog.intervalDays === 'number' ? prog.intervalDays : 0,
-      nextReviewDate: prog.nextReviewDate || null, // 'YYYY-MM-DD'
-      lastLearnedAt: prog.lastLearnedAt || null,   // ISO string
-      studyCount: prog.studyCount || 0,
-      correctCount: prog.correctCount || 0,
-      wrongCount: prog.wrongCount || 0,
-      accuracy: typeof prog.accuracy === 'number' ? prog.accuracy : 0,
-      updatedAt: prog.updatedAt || new Date().toISOString()
-    };
-  }
-
-  /**
-   * 今日の日付文字列 (YYYY-MM-DD)
-   */
-  static getTodayString() {
-    const d = new Date();
+  static toLocalDateString(dateInput = null) {
+    if (typeof dateInput === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateInput.trim())) {
+      return dateInput.trim();
+    }
+    const d = dateInput ? new Date(dateInput) : new Date();
+    if (isNaN(d.getTime())) {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    }
     const year = d.getFullYear();
     const month = String(d.getMonth() + 1).padStart(2, '0');
     const day = String(d.getDate()).padStart(2, '0');
@@ -47,11 +36,27 @@ export class SrsService {
   }
 
   /**
-   * 日付に日数を加算した YYYY-MM-DD 文字列を取得
+   * 今日のローカル日付文字列 (YYYY-MM-DD)
+   */
+  static getTodayString() {
+    return this.toLocalDateString(new Date());
+  }
+
+  /**
+   * 日付に日数を加算したローカル YYYY-MM-DD 文字列を取得（UTCズレを完全防止）
    */
   static addDays(dateStr, days) {
-    const base = dateStr ? new Date(dateStr) : new Date();
-    base.setDate(base.getDate() + days);
+    let base;
+    if (typeof dateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim())) {
+      const [y, m, d] = dateStr.trim().split('-').map(Number);
+      base = new Date(y, m - 1, d);
+    } else if (dateStr) {
+      base = new Date(dateStr);
+      if (isNaN(base.getTime())) base = new Date();
+    } else {
+      base = new Date();
+    }
+    base.setDate(base.getDate() + (Number(days) || 0));
     const year = base.getFullYear();
     const month = String(base.getMonth() + 1).padStart(2, '0');
     const day = String(base.getDate()).padStart(2, '0');
@@ -59,12 +64,77 @@ export class SrsService {
   }
 
   /**
-   * 忘却リスク（0%〜100%）および記憶保持率（0%〜100%）を計算
+   * 表示用の日付フォーマット (例: 12/3)
+   */
+  static formatShortDate(dateInput) {
+    if (!dateInput) return '—';
+    const localStr = this.toLocalDateString(dateInput);
+    const parts = localStr.split('-');
+    if (parts.length !== 3) return localStr;
+    return `${parseInt(parts[1], 10)}/${parseInt(parts[2], 10)}`;
+  }
+
+  /**
+   * 単語のSRS進捗データを初期化または正規化（すべての履歴フィールドを安全に維持）
+   */
+  static normalizeProgress(prog = {}, wordId = '') {
+    const safeProg = prog || {};
+    return {
+      wordId: safeProg.wordId || wordId,
+      addedAt: safeProg.addedAt || null,                     // 追加日時 (ISO) - 一度設定したら変更しない
+      lastLearnedAt: safeProg.lastLearnedAt || null,         // 最終学習日時 (ISO)
+      lastCorrectAt: safeProg.lastCorrectAt || null,         // 最終正解日時 (ISO)
+      lastWrongAt: safeProg.lastWrongAt || null,             // 最終不正解日時 (ISO)
+      consecutiveCorrect: typeof safeProg.consecutiveCorrect === 'number' ? safeProg.consecutiveCorrect : 0,
+      srsLevel: typeof safeProg.srsLevel === 'number' ? safeProg.srsLevel : 0,
+      intervalDays: typeof safeProg.intervalDays === 'number' ? safeProg.intervalDays : 0,
+      nextReviewDate: safeProg.nextReviewDate || null,       // ローカル 'YYYY-MM-DD'
+      studyCount: typeof safeProg.studyCount === 'number' ? safeProg.studyCount : 0,
+      correctCount: typeof safeProg.correctCount === 'number' ? safeProg.correctCount : 0,
+      wrongCount: typeof safeProg.wrongCount === 'number' ? safeProg.wrongCount : 0,
+      accuracy: typeof safeProg.accuracy === 'number' ? safeProg.accuracy : 0,
+      hasEverBeenMistaken: Boolean(safeProg.hasEverBeenMistaken || (safeProg.wrongCount && safeProg.wrongCount > 0)),
+      masteredUrgent: Boolean(safeProg.masteredUrgent),
+      reviewHistory: Array.isArray(safeProg.reviewHistory) ? safeProg.reviewHistory.slice(-30) : [],
+      lastAnswerId: safeProg.lastAnswerId || null,
+      updatedAt: safeProg.updatedAt || new Date().toISOString()
+    };
+  }
+
+  /**
+   * 単語追加時の初期忘却曲線スケジュールを設定（追加当日を0日目として設定、既存履歴・追加日は維持）
+   */
+  static createInitialSchedule(existingProg = {}, wordId = '', addedAtIso = null) {
+    const prog = this.normalizeProgress(existingProg, wordId);
+    const nowIso = addedAtIso || new Date().toISOString();
+
+    // 追加日が未設定の場合のみ記録（カテゴリー移動などで上書きしない）
+    if (!prog.addedAt) {
+      prog.addedAt = nowIso;
+    }
+
+    // 未学習かつ復習日未設定の場合は追加当日（0日目）を初回学習予定日に設定
+    if (!prog.nextReviewDate) {
+      prog.intervalDays = 0;
+      prog.nextReviewDate = this.toLocalDateString(prog.addedAt);
+    }
+
+    prog.updatedAt = new Date().toISOString();
+    return prog;
+  }
+
+  /**
+   * 忘却リスク（0%〜100%）および記憶保持率（0%〜100%）、復習期限判定を計算
    * エビングハウスの忘却曲線近似式: R = e^(-t / S)
    */
   static calculateRetention(prog) {
+    const today = this.getTodayString();
+
     if (!prog || !prog.lastLearnedAt || prog.srsLevel === 0) {
-      return { retention: 0, forgettingRisk: 100, isDue: true, hasMistake: false };
+      const nextDate = prog && prog.nextReviewDate ? this.toLocalDateString(prog.nextReviewDate) : null;
+      const isOverdue = Boolean(nextDate && nextDate < today);
+      const isDue = nextDate ? nextDate <= today : true;
+      return { retention: 0, forgettingRisk: 100, isDue, isOverdue, diffDays: 0, hasMistake: Boolean(prog && prog.wrongCount > 0) };
     }
 
     const last = new Date(prog.lastLearnedAt).getTime();
@@ -74,61 +144,80 @@ export class SrsService {
 
     // 一度でも間違えたことのある単語は忘却曲線に組み込み、減衰速度を速めて頻出復習化
     const hasMistake = Boolean((prog.wrongCount && prog.wrongCount > 0) || prog.hasEverBeenMistaken);
-    const decayMultiplier = hasMistake ? 0.60 : 1.15;
+    const decayMultiplier = hasMistake ? 0.65 : 1.15;
 
-    // 安定度 S に基づく保持率 R（一度間違えた単語は早く忘却リスクが上昇する）
+    // 安定度 S に基づく保持率 R
     const r = Math.exp(-diffDays / (interval * decayMultiplier));
     const retention = Math.max(0, Math.min(100, Math.round(r * 100)));
     const forgettingRisk = Math.max(0, Math.min(100, 100 - retention));
 
-    const today = this.getTodayString();
-    // 一度間違えた単語は1日経過しているか高リスク（40%以上）の場合、優先的に復習期日として判定
+    const nextDate = prog.nextReviewDate ? this.toLocalDateString(prog.nextReviewDate) : null;
+    const isOverdue = Boolean(nextDate && nextDate < today);
+    const isDueToday = Boolean(nextDate && nextDate === today);
+
+    // 予定日到来/超過、または不正解歴ありで1日経過以上は復習期日として判定
     const isDue = Boolean(
-      (prog.nextReviewDate && prog.nextReviewDate <= today) ||
+      isOverdue ||
+      isDueToday ||
       (hasMistake && diffDays >= 1 && prog.srsLevel < 6)
     );
 
-    return { retention, forgettingRisk, isDue, diffDays: Math.round(diffDays), hasMistake };
+    return { retention, forgettingRisk, isDue, isOverdue, diffDays: Math.round(diffDays), hasMistake };
   }
 
   /**
-   * 解答結果に基づいてSRS進捗を更新
+   * 解答結果に基づいてSRS進捗・連続正解数・復習スケジュールを更新
    * @param {Object} currentProg 既存の進捗データ
    * @param {boolean} isCorrect 正解したかどうか
    * @param {string} difficulty 'easy' | 'good' | 'hard' (デフォルト: good)
+   * @param {Object} meta 追加メタ情報 { mode, answerId }
    */
-  static processAnswer(currentProg, isCorrect, difficulty = 'good') {
-    const prog = this.normalizeProgress(currentProg);
+  static processAnswer(currentProg, isCorrect, difficulty = 'good', meta = {}) {
+    const prog = this.normalizeProgress(currentProg, currentProg?.wordId || '');
     const today = this.getTodayString();
     const nowIso = new Date().toISOString();
+
+    if (!prog.addedAt) {
+      prog.addedAt = nowIso;
+    }
 
     prog.studyCount += 1;
     prog.lastLearnedAt = nowIso;
     prog.updatedAt = nowIso;
+    if (meta && meta.answerId) {
+      prog.lastAnswerId = meta.answerId;
+    }
 
     if (isCorrect) {
       prog.correctCount += 1;
       prog.consecutiveCorrect = (prog.consecutiveCorrect || 0) + 1;
+      prog.lastCorrectAt = nowIso;
+      if (prog.consecutiveCorrect >= 3) {
+        prog.masteredUrgent = true;
+      }
 
-      // 初回学習
+      // 習熟レベルと復習間隔の更新（0->1日->3日->7日->14日->30日->60日->90日->180日）
       if (prog.srsLevel === 0) {
         prog.srsLevel = 1;
-        prog.intervalDays = 1;
+        prog.intervalDays = difficulty === 'easy' ? 3 : 1;
       } else {
-        // レベル上昇
         prog.srsLevel = Math.min(8, prog.srsLevel + 1);
 
-        // 間隔計算
-        let multiplier = 2.1;
-        if (difficulty === 'easy') multiplier = 2.6;
+        let multiplier = 2.0;
+        if (difficulty === 'easy') multiplier = 2.5;
         if (difficulty === 'hard') multiplier = 1.4;
 
-        // 一度間違えた単語は、完全に定着するまで短いインターバルで頻繁に出題
-        if (prog.hasEverBeenMistaken || prog.wrongCount > 0) {
-          const mistakeIntervals = [0, 1, 2, 3, 5, 8, 14, 21, 30];
+        // 誤答歴があっても3回連続正解を達成するまでは少し短めに復習、それ以降は標準忘却曲線に乗せる
+        if ((prog.hasEverBeenMistaken || prog.wrongCount > 0) && prog.consecutiveCorrect < 3) {
+          const mistakeIntervals = [0, 1, 2, 4, 7, 14, 30, 60, 90];
           prog.intervalDays = mistakeIntervals[Math.min(prog.srsLevel, mistakeIntervals.length - 1)];
         } else if (prog.srsLevel < this.INTERVALS.length) {
           prog.intervalDays = this.INTERVALS[prog.srsLevel];
+          if (difficulty === 'easy' && prog.srsLevel >= 2) {
+            prog.intervalDays = Math.round(prog.intervalDays * 1.3);
+          } else if (difficulty === 'hard') {
+            prog.intervalDays = Math.max(1, Math.round(prog.intervalDays * 0.7));
+          }
         } else {
           prog.intervalDays = Math.round((prog.intervalDays || 60) * multiplier);
         }
@@ -136,18 +225,34 @@ export class SrsService {
 
       prog.nextReviewDate = this.addDays(today, prog.intervalDays);
     } else {
-      // 不正解の場合（一度間違えた単語フラグをONにし、忘却曲線の高頻度復習対象へ）
+      // 不正解の場合：連続正解数を0にリセットし、復習日を早めて最優先復習対象へ
       prog.wrongCount += 1;
       prog.hasEverBeenMistaken = true;
       prog.consecutiveCorrect = 0;
-      // レベル低下
+      prog.lastWrongAt = nowIso;
+
+      // 習熟レベル・復習間隔の短縮（過去の累計履歴・追加日は一切消去しない）
       prog.srsLevel = Math.max(1, Math.floor(prog.srsLevel / 2));
-      prog.intervalDays = 1; // 明日または直後に即時再復習
-      prog.nextReviewDate = today; // 今日〜明日の復習対象
+      prog.intervalDays = 0; // 即時・当日再復習
+      prog.nextReviewDate = today;
     }
 
     const total = prog.correctCount + prog.wrongCount;
     prog.accuracy = total > 0 ? Math.round((prog.correctCount / total) * 100) : 0;
+
+    // 復習履歴を追加（直近30件を保持）
+    prog.reviewHistory = Array.isArray(prog.reviewHistory) ? prog.reviewHistory : [];
+    prog.reviewHistory.push({
+      at: nowIso,
+      isCorrect: Boolean(isCorrect),
+      mode: (meta && meta.mode) || 'study',
+      srsLevel: prog.srsLevel,
+      intervalDays: prog.intervalDays,
+      consecutiveCorrect: prog.consecutiveCorrect
+    });
+    if (prog.reviewHistory.length > 30) {
+      prog.reviewHistory = prog.reviewHistory.slice(-30);
+    }
 
     return prog;
   }
@@ -164,9 +269,10 @@ export class SrsService {
    * 復習予定単語の判定
    */
   static isDueForReview(prog) {
-    if (!prog || prog.srsLevel === 0) return false;
+    if (!prog) return false;
     const today = this.getTodayString();
-    return Boolean(prog.nextReviewDate && prog.nextReviewDate <= today);
+    if (!prog.nextReviewDate) return prog.srsLevel > 0;
+    return this.toLocalDateString(prog.nextReviewDate) <= today;
   }
 
   /**

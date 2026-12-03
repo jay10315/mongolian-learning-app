@@ -52600,6 +52600,131 @@ if (typeof window !== 'undefined') {
   window.scrollToQuizTop = scrollToQuizTop;
 }
 
+/**
+ * 単語の3回連続正解進捗＆カテゴリーバッジ（問題表示用）
+ */
+function renderWordMasteryBadgeHTML(wordObj) {
+  if (!wordObj) return '';
+  const target = wordObj.learningTarget || 'now';
+  const streak = Math.min(3, wordObj.consecutiveCorrect || 0);
+  const dots = [0, 1, 2].map(i =>
+    `<span class="inline-block w-2 h-2 rounded-full ${i < streak ? 'bg-amber-500' : 'bg-slate-200'}"></span>`
+  ).join('');
+
+  if (target === 'urgent') {
+    return `
+      <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-amber-50 text-amber-900 border border-amber-300">
+        <span>⚡ すぐ覚える</span>
+        <span class="inline-flex items-center gap-0.5">${dots}</span>
+        <span>${streak}/3</span>
+      </span>
+    `;
+  }
+
+  return `
+    <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${wordObj.isOverdue ? 'bg-rose-50 text-rose-800 border border-rose-200' : 'bg-emerald-50 text-emerald-800 border border-emerald-200'}">
+      <span>${wordObj.isOverdue ? '⚠️ 期限超過復習' : '📚 覚える (Lv.' + (wordObj.srsLevel || 0) + ')'}</span>
+    </span>
+  `;
+}
+
+/**
+ * 解答後の3回連続正解進捗＆忘却曲線フィードバックHTML（全学習モード共通）
+ */
+function renderWordMasteryProgressHTML(srsUpdate, wordObj = null, isCorrect = true) {
+  if (!srsUpdate) return '';
+  const streak = srsUpdate.consecutiveCorrect || 0;
+  const justPromoted = Boolean(srsUpdate._justPromotedToNow);
+  const curTarget = srsUpdate._currentTarget || (wordObj && wordObj.learningTarget) || 'now';
+  const nextDate = srsUpdate.nextReviewDate || '';
+  const intervalDays = typeof srsUpdate.intervalDays === 'number' ? srsUpdate.intervalDays : 1;
+
+  const formatDots = (count) => [0, 1, 2].map(i =>
+    `<span class="inline-flex items-center justify-center w-5 h-5 rounded-full text-[10px] font-black ${
+      i < count ? 'bg-emerald-500 text-white shadow-2xs' : 'bg-slate-200 text-slate-500'
+    }">${i < count ? '✓' : (i + 1)}</span>`
+  ).join('');
+
+  if (justPromoted) {
+    return `
+      <div class="p-3 rounded-xl bg-gradient-to-r from-emerald-100 to-teal-100 border-2 border-emerald-400 text-emerald-950 text-xs space-y-1.5 mb-2 shadow-2xs">
+        <div class="flex items-center justify-between flex-wrap gap-2">
+          <span class="font-black text-sm flex items-center gap-1.5">
+            <span>🎉</span>
+            <span>3/3回正解！習得！</span>
+          </span>
+          <span class="inline-flex items-center gap-1">${formatDots(3)}</span>
+        </div>
+        <div class="font-bold text-emerald-900">
+          「⚡ すぐ覚える」から「📚 覚える」へ自動移動しました！今後も忘却曲線で復習を継続します。
+        </div>
+        <div class="text-[11px] text-emerald-800 font-semibold">
+          📅 次回復習予定: ${nextDate}（${intervalDays}日後） / 習熟度: Lv.${srsUpdate.srsLevel}
+        </div>
+      </div>
+    `;
+  }
+
+  if (curTarget === 'urgent') {
+    if (isCorrect) {
+      const clamped = Math.min(3, streak);
+      return `
+        <div class="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs space-y-1 mb-2">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <span class="font-black flex items-center gap-1.5">
+              <span>⚡</span>
+              <span>すぐ覚える進捗: ${clamped}/3回正解</span>
+            </span>
+            <span class="inline-flex items-center gap-1">${formatDots(clamped)}</span>
+          </div>
+          <div class="text-[11px] text-amber-900 font-medium">
+            あと <strong>${Math.max(0, 3 - clamped)}回</strong> 連続正解すると「📚 覚える」へ自動移動します（📅 次回: ${nextDate}・${intervalDays}日後）
+          </div>
+        </div>
+      `;
+    } else {
+      return `
+        <div class="p-2.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-950 text-xs space-y-1 mb-2">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <span class="font-black flex items-center gap-1.5">
+              <span>🔄</span>
+              <span>0/3回（連続正解リセット・すぐ覚える継続）</span>
+            </span>
+            <span class="inline-flex items-center gap-1">${formatDots(0)}</span>
+          </div>
+          <div class="text-[11px] text-rose-800 font-medium">
+            再び1回目からカウントします（累計不正解: ${srsUpdate.wrongCount || 1}回 / 📅 本日優先再復習）
+          </div>
+        </div>
+      `;
+    }
+  }
+
+  // 「覚える」カテゴリー（長期忘却曲線管理）
+  if (isCorrect) {
+    return `
+      <div class="inline-flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-bold mb-2 bg-emerald-100 text-emerald-900 border border-emerald-200">
+        <span>📈</span>
+        <span>📚 覚える（長期復習 Lv.${srsUpdate.srsLevel} / 連続${streak}回正解）</span>
+        <span class="text-[11px] text-emerald-800">📅 次回: ${nextDate}（${intervalDays}日後）</span>
+      </div>
+    `;
+  } else {
+    return `
+      <div class="inline-flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-bold mb-2 bg-amber-100 text-amber-950 border border-amber-300">
+        <span>🛡️</span>
+        <span>📚 覚える継続（復習間隔を短縮・Lv.${srsUpdate.srsLevel} / 累計不正解${srsUpdate.wrongCount || 1}回）</span>
+        <span class="text-[11px] text-amber-900">📅 本日優先復習</span>
+      </div>
+    `;
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.renderWordMasteryBadgeHTML = renderWordMasteryBadgeHTML;
+  window.renderWordMasteryProgressHTML = renderWordMasteryProgressHTML;
+}
+
 
 // === js/utils/qrcode.js ===
 // QR Code Generator in pure JavaScript (Kazuhiko Arase QR Code engine, MIT License)
@@ -179797,7 +179922,7 @@ if (typeof window !== 'undefined') {
 // SuperMemo SM-2 および FSRS (Free Spaced Repetition Scheduler) の原理に基づく実装
 
 class SrsService {
-  // 復習間隔テーブル（日数）: レベル0(未学習)〜レベル8+(完全習得)
+  // 復習間隔テーブル（日数）: 追加当日(0) -> 1日後 -> 3日後 -> 7日後 -> 14日後 -> 30日後 -> 60 -> 90 -> 180
   static INTERVALS = [0, 1, 3, 7, 14, 30, 60, 90, 180];
 
   // 習熟度ラベル定義
@@ -179813,28 +179938,17 @@ class SrsService {
   ];
 
   /**
-   * 単語のSRS進捗データを初期化または正規化
+   * ユーザーのローカルタイムゾーンでの YYYY-MM-DD 文字列を取得
    */
-  static normalizeProgress(prog = {}, wordId = '') {
-    return {
-      wordId: prog.wordId || wordId,
-      srsLevel: typeof prog.srsLevel === 'number' ? prog.srsLevel : 0,
-      intervalDays: typeof prog.intervalDays === 'number' ? prog.intervalDays : 0,
-      nextReviewDate: prog.nextReviewDate || null, // 'YYYY-MM-DD'
-      lastLearnedAt: prog.lastLearnedAt || null,   // ISO string
-      studyCount: prog.studyCount || 0,
-      correctCount: prog.correctCount || 0,
-      wrongCount: prog.wrongCount || 0,
-      accuracy: typeof prog.accuracy === 'number' ? prog.accuracy : 0,
-      updatedAt: prog.updatedAt || new Date().toISOString()
-    };
-  }
-
-  /**
-   * 今日の日付文字列 (YYYY-MM-DD)
-   */
-  static getTodayString() {
-    const d = new Date();
+  static toLocalDateString(dateInput = null) {
+    if (typeof dateInput === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateInput.trim())) {
+      return dateInput.trim();
+    }
+    const d = dateInput ? new Date(dateInput) : new Date();
+    if (isNaN(d.getTime())) {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    }
     const year = d.getFullYear();
     const month = String(d.getMonth() + 1).padStart(2, '0');
     const day = String(d.getDate()).padStart(2, '0');
@@ -179842,11 +179956,27 @@ class SrsService {
   }
 
   /**
-   * 日付に日数を加算した YYYY-MM-DD 文字列を取得
+   * 今日のローカル日付文字列 (YYYY-MM-DD)
+   */
+  static getTodayString() {
+    return this.toLocalDateString(new Date());
+  }
+
+  /**
+   * 日付に日数を加算したローカル YYYY-MM-DD 文字列を取得（UTCズレを完全防止）
    */
   static addDays(dateStr, days) {
-    const base = dateStr ? new Date(dateStr) : new Date();
-    base.setDate(base.getDate() + days);
+    let base;
+    if (typeof dateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim())) {
+      const [y, m, d] = dateStr.trim().split('-').map(Number);
+      base = new Date(y, m - 1, d);
+    } else if (dateStr) {
+      base = new Date(dateStr);
+      if (isNaN(base.getTime())) base = new Date();
+    } else {
+      base = new Date();
+    }
+    base.setDate(base.getDate() + (Number(days) || 0));
     const year = base.getFullYear();
     const month = String(base.getMonth() + 1).padStart(2, '0');
     const day = String(base.getDate()).padStart(2, '0');
@@ -179854,12 +179984,77 @@ class SrsService {
   }
 
   /**
-   * 忘却リスク（0%〜100%）および記憶保持率（0%〜100%）を計算
+   * 表示用の日付フォーマット (例: 12/3)
+   */
+  static formatShortDate(dateInput) {
+    if (!dateInput) return '—';
+    const localStr = this.toLocalDateString(dateInput);
+    const parts = localStr.split('-');
+    if (parts.length !== 3) return localStr;
+    return `${parseInt(parts[1], 10)}/${parseInt(parts[2], 10)}`;
+  }
+
+  /**
+   * 単語のSRS進捗データを初期化または正規化（すべての履歴フィールドを安全に維持）
+   */
+  static normalizeProgress(prog = {}, wordId = '') {
+    const safeProg = prog || {};
+    return {
+      wordId: safeProg.wordId || wordId,
+      addedAt: safeProg.addedAt || null,                     // 追加日時 (ISO) - 一度設定したら変更しない
+      lastLearnedAt: safeProg.lastLearnedAt || null,         // 最終学習日時 (ISO)
+      lastCorrectAt: safeProg.lastCorrectAt || null,         // 最終正解日時 (ISO)
+      lastWrongAt: safeProg.lastWrongAt || null,             // 最終不正解日時 (ISO)
+      consecutiveCorrect: typeof safeProg.consecutiveCorrect === 'number' ? safeProg.consecutiveCorrect : 0,
+      srsLevel: typeof safeProg.srsLevel === 'number' ? safeProg.srsLevel : 0,
+      intervalDays: typeof safeProg.intervalDays === 'number' ? safeProg.intervalDays : 0,
+      nextReviewDate: safeProg.nextReviewDate || null,       // ローカル 'YYYY-MM-DD'
+      studyCount: typeof safeProg.studyCount === 'number' ? safeProg.studyCount : 0,
+      correctCount: typeof safeProg.correctCount === 'number' ? safeProg.correctCount : 0,
+      wrongCount: typeof safeProg.wrongCount === 'number' ? safeProg.wrongCount : 0,
+      accuracy: typeof safeProg.accuracy === 'number' ? safeProg.accuracy : 0,
+      hasEverBeenMistaken: Boolean(safeProg.hasEverBeenMistaken || (safeProg.wrongCount && safeProg.wrongCount > 0)),
+      masteredUrgent: Boolean(safeProg.masteredUrgent),
+      reviewHistory: Array.isArray(safeProg.reviewHistory) ? safeProg.reviewHistory.slice(-30) : [],
+      lastAnswerId: safeProg.lastAnswerId || null,
+      updatedAt: safeProg.updatedAt || new Date().toISOString()
+    };
+  }
+
+  /**
+   * 単語追加時の初期忘却曲線スケジュールを設定（追加当日を0日目として設定、既存履歴・追加日は維持）
+   */
+  static createInitialSchedule(existingProg = {}, wordId = '', addedAtIso = null) {
+    const prog = this.normalizeProgress(existingProg, wordId);
+    const nowIso = addedAtIso || new Date().toISOString();
+
+    // 追加日が未設定の場合のみ記録（カテゴリー移動などで上書きしない）
+    if (!prog.addedAt) {
+      prog.addedAt = nowIso;
+    }
+
+    // 未学習かつ復習日未設定の場合は追加当日（0日目）を初回学習予定日に設定
+    if (!prog.nextReviewDate) {
+      prog.intervalDays = 0;
+      prog.nextReviewDate = this.toLocalDateString(prog.addedAt);
+    }
+
+    prog.updatedAt = new Date().toISOString();
+    return prog;
+  }
+
+  /**
+   * 忘却リスク（0%〜100%）および記憶保持率（0%〜100%）、復習期限判定を計算
    * エビングハウスの忘却曲線近似式: R = e^(-t / S)
    */
   static calculateRetention(prog) {
+    const today = this.getTodayString();
+
     if (!prog || !prog.lastLearnedAt || prog.srsLevel === 0) {
-      return { retention: 0, forgettingRisk: 100, isDue: true, hasMistake: false };
+      const nextDate = prog && prog.nextReviewDate ? this.toLocalDateString(prog.nextReviewDate) : null;
+      const isOverdue = Boolean(nextDate && nextDate < today);
+      const isDue = nextDate ? nextDate <= today : true;
+      return { retention: 0, forgettingRisk: 100, isDue, isOverdue, diffDays: 0, hasMistake: Boolean(prog && prog.wrongCount > 0) };
     }
 
     const last = new Date(prog.lastLearnedAt).getTime();
@@ -179869,61 +180064,80 @@ class SrsService {
 
     // 一度でも間違えたことのある単語は忘却曲線に組み込み、減衰速度を速めて頻出復習化
     const hasMistake = Boolean((prog.wrongCount && prog.wrongCount > 0) || prog.hasEverBeenMistaken);
-    const decayMultiplier = hasMistake ? 0.60 : 1.15;
+    const decayMultiplier = hasMistake ? 0.65 : 1.15;
 
-    // 安定度 S に基づく保持率 R（一度間違えた単語は早く忘却リスクが上昇する）
+    // 安定度 S に基づく保持率 R
     const r = Math.exp(-diffDays / (interval * decayMultiplier));
     const retention = Math.max(0, Math.min(100, Math.round(r * 100)));
     const forgettingRisk = Math.max(0, Math.min(100, 100 - retention));
 
-    const today = this.getTodayString();
-    // 一度間違えた単語は1日経過しているか高リスク（40%以上）の場合、優先的に復習期日として判定
+    const nextDate = prog.nextReviewDate ? this.toLocalDateString(prog.nextReviewDate) : null;
+    const isOverdue = Boolean(nextDate && nextDate < today);
+    const isDueToday = Boolean(nextDate && nextDate === today);
+
+    // 予定日到来/超過、または不正解歴ありで1日経過以上は復習期日として判定
     const isDue = Boolean(
-      (prog.nextReviewDate && prog.nextReviewDate <= today) ||
+      isOverdue ||
+      isDueToday ||
       (hasMistake && diffDays >= 1 && prog.srsLevel < 6)
     );
 
-    return { retention, forgettingRisk, isDue, diffDays: Math.round(diffDays), hasMistake };
+    return { retention, forgettingRisk, isDue, isOverdue, diffDays: Math.round(diffDays), hasMistake };
   }
 
   /**
-   * 解答結果に基づいてSRS進捗を更新
+   * 解答結果に基づいてSRS進捗・連続正解数・復習スケジュールを更新
    * @param {Object} currentProg 既存の進捗データ
    * @param {boolean} isCorrect 正解したかどうか
    * @param {string} difficulty 'easy' | 'good' | 'hard' (デフォルト: good)
+   * @param {Object} meta 追加メタ情報 { mode, answerId }
    */
-  static processAnswer(currentProg, isCorrect, difficulty = 'good') {
-    const prog = this.normalizeProgress(currentProg);
+  static processAnswer(currentProg, isCorrect, difficulty = 'good', meta = {}) {
+    const prog = this.normalizeProgress(currentProg, currentProg?.wordId || '');
     const today = this.getTodayString();
     const nowIso = new Date().toISOString();
+
+    if (!prog.addedAt) {
+      prog.addedAt = nowIso;
+    }
 
     prog.studyCount += 1;
     prog.lastLearnedAt = nowIso;
     prog.updatedAt = nowIso;
+    if (meta && meta.answerId) {
+      prog.lastAnswerId = meta.answerId;
+    }
 
     if (isCorrect) {
       prog.correctCount += 1;
       prog.consecutiveCorrect = (prog.consecutiveCorrect || 0) + 1;
+      prog.lastCorrectAt = nowIso;
+      if (prog.consecutiveCorrect >= 3) {
+        prog.masteredUrgent = true;
+      }
 
-      // 初回学習
+      // 習熟レベルと復習間隔の更新（0->1日->3日->7日->14日->30日->60日->90日->180日）
       if (prog.srsLevel === 0) {
         prog.srsLevel = 1;
-        prog.intervalDays = 1;
+        prog.intervalDays = difficulty === 'easy' ? 3 : 1;
       } else {
-        // レベル上昇
         prog.srsLevel = Math.min(8, prog.srsLevel + 1);
 
-        // 間隔計算
-        let multiplier = 2.1;
-        if (difficulty === 'easy') multiplier = 2.6;
+        let multiplier = 2.0;
+        if (difficulty === 'easy') multiplier = 2.5;
         if (difficulty === 'hard') multiplier = 1.4;
 
-        // 一度間違えた単語は、完全に定着するまで短いインターバルで頻繁に出題
-        if (prog.hasEverBeenMistaken || prog.wrongCount > 0) {
-          const mistakeIntervals = [0, 1, 2, 3, 5, 8, 14, 21, 30];
+        // 誤答歴があっても3回連続正解を達成するまでは少し短めに復習、それ以降は標準忘却曲線に乗せる
+        if ((prog.hasEverBeenMistaken || prog.wrongCount > 0) && prog.consecutiveCorrect < 3) {
+          const mistakeIntervals = [0, 1, 2, 4, 7, 14, 30, 60, 90];
           prog.intervalDays = mistakeIntervals[Math.min(prog.srsLevel, mistakeIntervals.length - 1)];
         } else if (prog.srsLevel < this.INTERVALS.length) {
           prog.intervalDays = this.INTERVALS[prog.srsLevel];
+          if (difficulty === 'easy' && prog.srsLevel >= 2) {
+            prog.intervalDays = Math.round(prog.intervalDays * 1.3);
+          } else if (difficulty === 'hard') {
+            prog.intervalDays = Math.max(1, Math.round(prog.intervalDays * 0.7));
+          }
         } else {
           prog.intervalDays = Math.round((prog.intervalDays || 60) * multiplier);
         }
@@ -179931,18 +180145,34 @@ class SrsService {
 
       prog.nextReviewDate = this.addDays(today, prog.intervalDays);
     } else {
-      // 不正解の場合（一度間違えた単語フラグをONにし、忘却曲線の高頻度復習対象へ）
+      // 不正解の場合：連続正解数を0にリセットし、復習日を早めて最優先復習対象へ
       prog.wrongCount += 1;
       prog.hasEverBeenMistaken = true;
       prog.consecutiveCorrect = 0;
-      // レベル低下
+      prog.lastWrongAt = nowIso;
+
+      // 習熟レベル・復習間隔の短縮（過去の累計履歴・追加日は一切消去しない）
       prog.srsLevel = Math.max(1, Math.floor(prog.srsLevel / 2));
-      prog.intervalDays = 1; // 明日または直後に即時再復習
-      prog.nextReviewDate = today; // 今日〜明日の復習対象
+      prog.intervalDays = 0; // 即時・当日再復習
+      prog.nextReviewDate = today;
     }
 
     const total = prog.correctCount + prog.wrongCount;
     prog.accuracy = total > 0 ? Math.round((prog.correctCount / total) * 100) : 0;
+
+    // 復習履歴を追加（直近30件を保持）
+    prog.reviewHistory = Array.isArray(prog.reviewHistory) ? prog.reviewHistory : [];
+    prog.reviewHistory.push({
+      at: nowIso,
+      isCorrect: Boolean(isCorrect),
+      mode: (meta && meta.mode) || 'study',
+      srsLevel: prog.srsLevel,
+      intervalDays: prog.intervalDays,
+      consecutiveCorrect: prog.consecutiveCorrect
+    });
+    if (prog.reviewHistory.length > 30) {
+      prog.reviewHistory = prog.reviewHistory.slice(-30);
+    }
 
     return prog;
   }
@@ -179959,9 +180189,10 @@ class SrsService {
    * 復習予定単語の判定
    */
   static isDueForReview(prog) {
-    if (!prog || prog.srsLevel === 0) return false;
+    if (!prog) return false;
     const today = this.getTodayString();
-    return Boolean(prog.nextReviewDate && prog.nextReviewDate <= today);
+    if (!prog.nextReviewDate) return prog.srsLevel > 0;
+    return this.toLocalDateString(prog.nextReviewDate) <= today;
   }
 
   /**
@@ -180564,7 +180795,10 @@ class AuthService {
       s: {
         settings: settingsData ? JSON.parse(settingsData) : null,
         sunglasses: sunglassesData,
-        theme: themeData
+        theme: themeData,
+        addedLaterWords: JSON.parse(localStorage.getItem('mongol_app_added_later_words_v1') || '[]'),
+        demotedToLaterWords: JSON.parse(localStorage.getItem('mongol_app_demoted_to_later_words_v1') || '[]'),
+        urgentWords: JSON.parse(localStorage.getItem('mongol_app_urgent_words_v1') || '[]')
       },
       sb: sbConfig,
       t: Date.now()
@@ -180819,6 +181053,31 @@ class AuthService {
             const mergedA = Array.from(new Set([...curA, ...a]));
             localStorage.setItem('mongol_app_added_later_words_v1', JSON.stringify(mergedA));
           }
+        }
+        if (sRaw.demotedToLaterWords || payload.demotedToLaterWords) {
+          const rawD = sRaw.demotedToLaterWords || payload.demotedToLaterWords;
+          const dList = typeof rawD === 'string' ? JSON.parse(rawD) : rawD;
+          if (Array.isArray(dList)) {
+            const curD = JSON.parse(localStorage.getItem('mongol_app_demoted_to_later_words_v1') || '[]');
+            const mergedD = Array.from(new Set([...curD, ...dList]));
+            localStorage.setItem('mongol_app_demoted_to_later_words_v1', JSON.stringify(mergedD));
+          }
+        }
+        if (sRaw.urgentWords || payload.urgentWords) {
+          const rawU = sRaw.urgentWords || payload.urgentWords;
+          const uList = typeof rawU === 'string' ? JSON.parse(rawU) : rawU;
+          if (Array.isArray(uList)) {
+            const curU = JSON.parse(localStorage.getItem('mongol_app_urgent_words_v1') || '[]');
+            const progMap = JSON.parse(localStorage.getItem('mongol_app_word_progress_v1') || '{}');
+            const mergedU = Array.from(new Set([...curU, ...uList])).filter(wId => {
+              const p = progMap[wId];
+              return !(p && (p.masteredUrgent || (p.consecutiveCorrect || 0) >= 3));
+            });
+            localStorage.setItem('mongol_app_urgent_words_v1', JSON.stringify(mergedU));
+          }
+        }
+        if (typeof StorageService !== 'undefined' && StorageService.clearVocabCache) {
+          StorageService.clearVocabCache();
         }
       } catch (_) {}
 
@@ -181497,23 +181756,28 @@ class SyncService {
           const localMap = JSON.parse(localStorage.getItem('mongol_app_word_progress_v1') || '{}');
           rows.forEach(r => {
             const existing = localMap[r.word_id];
-            // 更新日時または学習回数が進んでいる方を採用
-            if (!existing || new Date(r.updated_at) >= new Date(existing.updatedAt || 0)) {
+            // 更新日時または学習回数が進んでいる方を採用しつつ、addedAtやconsecutiveCorrect等の拡張メタデータを保護
+            const isRemoteNewer = !existing || new Date(r.updated_at) > new Date(existing.updatedAt || 0) || (r.study_count || 0) > (existing.studyCount || 0);
+            if (isRemoteNewer) {
               localMap[r.word_id] = {
+                ...(existing || {}),
                 wordId: r.word_id,
                 srsLevel: r.srs_level,
                 intervalDays: r.interval_days,
                 nextReviewDate: r.next_review_date,
                 lastLearnedAt: r.last_learned_at,
-                studyCount: r.study_count,
-                correctCount: r.correct_count,
-                wrongCount: r.wrong_count,
+                studyCount: Math.max(r.study_count || 0, existing?.studyCount || 0),
+                correctCount: Math.max(r.correct_count || 0, existing?.correctCount || 0),
+                wrongCount: Math.max(r.wrong_count || 0, existing?.wrongCount || 0),
                 accuracy: r.accuracy,
                 updatedAt: r.updated_at
               };
             }
           });
           localStorage.setItem('mongol_app_word_progress_v1', JSON.stringify(localMap));
+          if (typeof StorageService !== 'undefined' && StorageService.clearVocabCache) {
+            StorageService.clearVocabCache();
+          }
         }
       }
     } catch (e) {
@@ -181620,10 +181884,30 @@ class SyncService {
             localStorage.setItem('mongol_app_mistakes_v1', JSON.stringify(currentMistakes));
           }
 
-          // 単語進捗の復元（両キー対応）
+          // 単語進捗の復元（両キー対応・addedAtや連続正解数を保護マージ）
           if (snap.wordProgress && typeof snap.wordProgress === 'object') {
             const curProg = JSON.parse(localStorage.getItem('mongol_app_word_progress_v1') || '{}');
-            Object.assign(curProg, snap.wordProgress);
+            Object.entries(snap.wordProgress).forEach(([wId, incP]) => {
+              const localP = curProg[wId];
+              if (!localP) {
+                curProg[wId] = incP;
+              } else {
+                const incUpdated = new Date(incP.updatedAt || 0).getTime();
+                const locUpdated = new Date(localP.updatedAt || 0).getTime();
+                const useInc = incUpdated > locUpdated || (incP.studyCount || 0) > (localP.studyCount || 0);
+                const base = useInc ? { ...localP, ...incP } : { ...incP, ...localP };
+                // 最古のaddedAtを確実に保持
+                if (localP.addedAt && incP.addedAt) {
+                  base.addedAt = new Date(localP.addedAt) <= new Date(incP.addedAt) ? localP.addedAt : incP.addedAt;
+                } else {
+                  base.addedAt = localP.addedAt || incP.addedAt || null;
+                }
+                base.studyCount = Math.max(localP.studyCount || 0, incP.studyCount || 0);
+                base.correctCount = Math.max(localP.correctCount || 0, incP.correctCount || 0);
+                base.wrongCount = Math.max(localP.wrongCount || 0, incP.wrongCount || 0);
+                curProg[wId] = base;
+              }
+            });
             localStorage.setItem('mongol_app_word_progress_v1', JSON.stringify(curProg));
           }
           if (snap.srsProgress && typeof snap.srsProgress === 'object') {
@@ -181691,6 +181975,38 @@ class SyncService {
             const currentDemoted = JSON.parse(localStorage.getItem('mongol_app_demoted_to_later_words_v1') || '[]');
             const mergedDemoted = Array.from(new Set([...currentDemoted, ...snap.demotedToLaterWords]));
             localStorage.setItem('mongol_app_demoted_to_later_words_v1', JSON.stringify(mergedDemoted));
+          }
+
+          // すぐ覚える単語のクラウド同期マージ（3回連続正解で習得済みの単語は戻さない）
+          if (Array.isArray(snap.urgentWords) && snap.urgentWords.length > 0) {
+            const curUrgent = JSON.parse(localStorage.getItem('mongol_app_urgent_words_v1') || '[]');
+            const curProgMap = JSON.parse(localStorage.getItem('mongol_app_word_progress_v1') || '{}');
+            const curDemotedSet = new Set(JSON.parse(localStorage.getItem('mongol_app_demoted_to_later_words_v1') || '[]'));
+            const mergedUrgent = Array.from(new Set([...curUrgent, ...snap.urgentWords])).filter(wId => {
+              if (curDemotedSet.has(wId)) return false;
+              const p = curProgMap[wId];
+              if (p && (p.masteredUrgent || (p.consecutiveCorrect || 0) >= 3)) return false;
+              return true;
+            });
+            localStorage.setItem('mongol_app_urgent_words_v1', JSON.stringify(mergedUrgent));
+          }
+
+          // カスタム登録単語のクラウド同期マージ
+          if (Array.isArray(snap.customVocabulary) && snap.customVocabulary.length > 0) {
+            try {
+              const curVocab = JSON.parse(localStorage.getItem('mongol_app_vocabulary_v9') || '[]');
+              if (Array.isArray(curVocab)) {
+                const existingIds = new Set(curVocab.map(v => v.id));
+                const toAdd = snap.customVocabulary.filter(v => v && v.id && !existingIds.has(v.id));
+                if (toAdd.length > 0) {
+                  localStorage.setItem('mongol_app_vocabulary_v9', JSON.stringify([...toAdd, ...curVocab]));
+                }
+              }
+            } catch (_) {}
+          }
+
+          if (typeof StorageService !== 'undefined' && StorageService.clearVocabCache) {
+            StorageService.clearVocabCache();
           }
 
           try {
@@ -181827,6 +182143,10 @@ class SyncService {
 
     // 5. 万能スナップショットのUPSERT（全学習データまるごと即時同期フォールバック）
     try {
+      const rawVocabForSnap = JSON.parse(localStorage.getItem('mongol_app_vocabulary_v9') || '[]');
+      const customVocabForSnap = Array.isArray(rawVocabForSnap)
+        ? rawVocabForSnap.filter(v => v && v.id && String(v.id).startsWith('v_custom_'))
+        : [];
       const fullSnapshot = {
         user_id: user.id,
         username: user.username,
@@ -181842,7 +182162,9 @@ class SyncService {
           penguinMascot: JSON.parse(localStorage.getItem('mongol_app_penguin_mascot_v1') || '{}'),
           history: JSON.parse(localStorage.getItem('mongol_app_history_v1') || '[]'),
           addedLaterWords: JSON.parse(localStorage.getItem('mongol_app_added_later_words_v1') || '[]'),
-          demotedToLaterWords: JSON.parse(localStorage.getItem('mongol_app_demoted_to_later_words_v1') || '[]')
+          demotedToLaterWords: JSON.parse(localStorage.getItem('mongol_app_demoted_to_later_words_v1') || '[]'),
+          urgentWords: JSON.parse(localStorage.getItem('mongol_app_urgent_words_v1') || '[]'),
+          customVocabulary: customVocabForSnap
         }
       };
       await fetch(`${url}/rest/v1/user_sync_snapshot`, {
@@ -181980,6 +182302,8 @@ const STORAGE_KEYS = {
 class StorageService {
   static _cachedAllVocab = null;
   static _cachedVocab = null;
+  static _recentAnswerGuard = {};
+  static _recentShownWords = {};
 
   static clearVocabCache() {
     this._cachedAllVocab = null;
@@ -182321,32 +182645,95 @@ class StorageService {
 
   static getWordProgress(wordId) {
     const all = this.getAllWordProgress();
-    return all[wordId] || SrsService.normalizeProgress({}, wordId);
+    return SrsService.normalizeProgress(all[wordId] || {}, wordId);
   }
 
   static saveWordProgress(prog) {
     const all = this.getAllWordProgress();
     all[prog.wordId] = prog;
     localStorage.setItem(STORAGE_KEYS.WORD_PROGRESS, JSON.stringify(all));
+    this.clearVocabCache();
     // クラウド同期キューに追加
     SyncService.enqueueChange('UPDATE_WORD_PROGRESS', prog);
     return prog;
   }
 
   /**
-   * 解答結果をSRS忘却曲線エンジンに反映
+   * 単語追加時の忘却曲線初期スケジュールを設定（既存の追加日・学習履歴は一切消去しない）
    */
-  static recordWordAnswer(wordId, isCorrect, difficulty = 'good') {
+  static initializeWordSchedule(wordId, addedAtIso = null) {
+    if (!wordId) return null;
+    const all = this.getAllWordProgress();
+    const existing = all[wordId] || {};
+    const scheduled = SrsService.createInitialSchedule(existing, wordId, addedAtIso);
+    all[wordId] = scheduled;
+    localStorage.setItem(STORAGE_KEYS.WORD_PROGRESS, JSON.stringify(all));
+    this.clearVocabCache();
+    SyncService.enqueueChange('UPDATE_WORD_PROGRESS', scheduled);
+    return scheduled;
+  }
+
+  /**
+   * 解答結果をSRS忘却曲線エンジンに反映（全モード共通）
+   * ・二重送信/リロード重複カウント防止
+   * ・「すぐ覚える」の単語が3回連続正解したら自動で「覚える」へ移動（履歴・追加日は維持）
+   * ・「覚える」の単語は不正解でも「すぐ覚える」へ戻さず復習間隔を調整して長期管理
+   */
+  static recordWordAnswer(wordId, isCorrect, difficulty = 'good', options = {}) {
+    if (!wordId) return null;
     const currentProg = this.getWordProgress(wordId);
-    const updated = SrsService.processAnswer(currentProg, isCorrect, difficulty);
+
+    // 二重送信・リロード重複カウント防止
+    const nowMs = Date.now();
+    if (options && options.answerId) {
+      if (currentProg.lastAnswerId === options.answerId) {
+        return currentProg;
+      }
+    } else {
+      const guardKey = `${wordId}_${isCorrect ? '1' : '0'}`;
+      if (!(options && options.force) && this._recentAnswerGuard[guardKey] && (nowMs - this._recentAnswerGuard[guardKey] < 600)) {
+        return currentProg;
+      }
+      this._recentAnswerGuard[guardKey] = nowMs;
+    }
+    this._recentShownWords[wordId] = nowMs;
+
+    const updated = SrsService.processAnswer(currentProg, isCorrect, difficulty, options);
+
+    // 現在のカテゴリーを確認（「すぐ覚える」中かどうか）
+    const urgentIds = this.getUrgentWordIds();
+    const rawItem = this.getRawVocabularyList().find(v => v.id === wordId);
+    const demotedIds = this.getDemotedToLaterWordIds();
+    const isDemoted = demotedIds.includes(wordId);
+    const isCurrentlyUrgent = !isDemoted && (urgentIds.includes(wordId) || (rawItem && rawItem.learningTarget === 'urgent'));
+
+    let justPromotedToNow = false;
+    if (isCurrentlyUrgent && isCorrect && updated.consecutiveCorrect >= 3) {
+      // 3回連続正解で習得完了 -> 「覚える」へ自動移動（学習履歴・追加日は一切消去しない）
+      updated.masteredUrgent = true;
+      justPromotedToNow = true;
+    }
+
     const saved = this.saveWordProgress(updated);
 
-    // 3回正解できたら自動で「覚えた（克服）」判定にし、間違えた単語リストから除外
+    if (justPromotedToNow) {
+      this.setWordLearningTarget(wordId, 'now', { preserveHistory: true });
+      saved._justPromotedToNow = true;
+      saved._previousTarget = 'urgent';
+      saved._currentTarget = 'now';
+    } else {
+      saved._justPromotedToNow = false;
+      saved._previousTarget = isCurrentlyUrgent ? 'urgent' : (isDemoted ? 'later' : 'now');
+      saved._currentTarget = isCurrentlyUrgent ? 'urgent' : (isDemoted ? 'later' : 'now');
+    }
+
+    // 間違いノート連携
     if (isCorrect) {
       this.resolveMistakesForWord(wordId, null, true);
     } else {
       this.resolveMistakesForWord(wordId, null, false);
     }
+    this.clearVocabCache();
     return saved;
   }
 
@@ -182373,83 +182760,19 @@ class StorageService {
   }
 
   /**
-   * 単語を「あとで覚える単語」へワンタップ移動（全出題から除外・一時保管）
+   * 単語を「あとで覚える単語」へワンタップ移動（全出題から除外・一時保管。学習履歴・追加日は保持）
    */
   static moveWordToLater(wordId) {
     if (!wordId) return false;
-    let added = this.getAddedLaterWordIds();
-    let demoted = this.getDemotedToLaterWordIds();
-    let changed = false;
-
-    if (added.includes(wordId)) {
-      added = added.filter(id => id !== wordId);
-      this.setItem('mongol_app_added_later_words_v1', added);
-      changed = true;
-    }
-
-    if (!demoted.includes(wordId)) {
-      demoted.push(wordId);
-      this.setItem('mongol_app_demoted_to_later_words_v1', demoted);
-      changed = true;
-    }
-
-    // あとで覚える単語へ移動した際は「すぐ覚える単語」からも解除
-    let urgentIds = this.getUrgentWordIds ? this.getUrgentWordIds() : [];
-    if (urgentIds.includes(wordId)) {
-      urgentIds = urgentIds.filter(id => id !== wordId);
-      this.saveUrgentWordIds(urgentIds);
-      changed = true;
-    }
-
-    if (changed) {
-      if (typeof SyncService !== 'undefined' && SyncService.notifyDataChanged) {
-        SyncService.notifyDataChanged();
-      }
-      try {
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('mongol_app_added_words_updated', { detail: { wordId, action: 'demote' } }));
-          window.dispatchEvent(new CustomEvent('mongol_app_storage_updated'));
-        }
-      } catch (_) {}
-    }
-    return true;
+    return this.setWordLearningTarget(wordId, 'later');
   }
 
   /**
-   * 単語を「今覚える単語」へワンタップ移動・追加（全出題対象化）
+   * 単語を「覚える（通常復習）」へ移動（学習履歴・追加日は保持）
    */
   static moveWordToActive(wordId) {
     if (!wordId) return false;
-    let added = this.getAddedLaterWordIds();
-    let demoted = this.getDemotedToLaterWordIds();
-    let changed = false;
-
-    if (demoted.includes(wordId)) {
-      demoted = demoted.filter(id => id !== wordId);
-      this.setItem('mongol_app_demoted_to_later_words_v1', demoted);
-      changed = true;
-    }
-
-    const classData = (typeof TEXTBOOK_CLASSIFICATION_DATA !== 'undefined' && TEXTBOOK_CLASSIFICATION_DATA[wordId]) || null;
-    const isOriginallyLater = classData && classData.status === 'later';
-    if (isOriginallyLater && !added.includes(wordId)) {
-      added.push(wordId);
-      this.setItem('mongol_app_added_later_words_v1', added);
-      changed = true;
-    }
-
-    if (changed) {
-      if (typeof SyncService !== 'undefined' && SyncService.notifyDataChanged) {
-        SyncService.notifyDataChanged();
-      }
-      try {
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('mongol_app_added_words_updated', { detail: { wordId, action: 'add' } }));
-          window.dispatchEvent(new CustomEvent('mongol_app_storage_updated'));
-        }
-      } catch (_) {}
-    }
-    return true;
+    return this.setWordLearningTarget(wordId, 'now');
   }
 
   static addWordToActiveLearning(wordId) {
@@ -182553,12 +182876,12 @@ class StorageService {
     }
 
     // 各単語に教材照合分類、動詞語幹、辞書形、現在のSRS進捗と保持率メタデータを付与
-    return baseList.map(item => {
+    const nowMs = Date.now();
+    const enrichedList = baseList.map(item => {
       const freshMeta = initMap[item.id] || {};
       const mergedItem = { ...item, ...freshMeta };
-      const prog = progressMap[item.id] || { srsLevel: 0, intervalDays: 0, studyCount: 0, correctCount: 0, wrongCount: 0, accuracy: 0 };
-      const retentionData = SrsService.calculateRetention(prog);
-      const masteryMeta = SrsService.getMasteryMeta(prog.srsLevel);
+      const rawProg = progressMap[item.id] || {};
+      const prog = SrsService.normalizeProgress(rawProg, item.id);
 
       const classData = (typeof TEXTBOOK_CLASSIFICATION_DATA !== 'undefined' && TEXTBOOK_CLASSIFICATION_DATA[item.id]) || {
         status: 'textbook',
@@ -182573,18 +182896,29 @@ class StorageService {
 
       const isAdded = addedSet.has(item.id);
       const isDemoted = demotedSet.has(item.id);
-      const isUrgent = urgentSet.has(item.id) || item.learningTarget === 'urgent';
-      const isActiveLearning = (classData.status === 'textbook' ? !isDemoted : (isAdded && !isDemoted));
-      
-      // 登録先ターゲット（'urgent': すぐ覚える, 'now': 今覚える, 'later': あとで覚える）
+      const isUrgent = !isDemoted && (urgentSet.has(item.id) || item.learningTarget === 'urgent');
+      const isActiveLearning = !isDemoted && (isUrgent || classData.status === 'textbook' || isAdded || item.learningTarget === 'now');
+
+      // 登録先ターゲット（'urgent': すぐ覚える, 'now': 覚える, 'later': あとで覚える）
       let learningTarget = 'now';
       if (isUrgent) {
         learningTarget = 'urgent';
-      } else if (isDemoted || (!isAdded && classData.status === 'later')) {
+      } else if (isDemoted || !isActiveLearning) {
         learningTarget = 'later';
       } else {
         learningTarget = 'now';
       }
+
+      const addedAt = prog.addedAt || item.addedAt || item.createdAt || null;
+      const effectiveNextReviewDate = prog.nextReviewDate || (learningTarget !== 'later' && addedAt ? SrsService.toLocalDateString(addedAt) : null);
+      const retentionData = SrsService.calculateRetention({ ...prog, addedAt, nextReviewDate: effectiveNextReviewDate });
+      const masteryMeta = SrsService.getMasteryMeta(prog.srsLevel);
+      const isNewlyAdded = Boolean(addedAt && (nowMs - new Date(addedAt).getTime() < 48 * 60 * 60 * 1000));
+      const isMastered = Boolean(
+        prog.srsLevel >= 6 ||
+        prog.masteredUrgent ||
+        (learningTarget === 'now' && prog.consecutiveCorrect >= 3)
+      );
 
       return {
         ...mergedItem,
@@ -182600,31 +182934,38 @@ class StorageService {
         isActiveLearning: isActiveLearning,
         stem: classData.stem || item.root || '',
         dictForm: classData.dictForm || item.dictForm || item.mongolian || '',
+        addedAt: addedAt,
+        isNewlyAdded: isNewlyAdded,
+        lastLearnedAt: prog.lastLearnedAt || null,
+        lastCorrectAt: prog.lastCorrectAt || null,
+        lastWrongAt: prog.lastWrongAt || null,
+        consecutiveCorrect: prog.consecutiveCorrect || 0,
         srsLevel: prog.srsLevel || 0,
         intervalDays: prog.intervalDays || 0,
-        nextReviewDate: prog.nextReviewDate || null,
-        lastLearnedAt: prog.lastLearnedAt || null,
+        nextReviewDate: effectiveNextReviewDate,
         studyCount: prog.studyCount || 0,
         correctCount: prog.correctCount || 0,
         wrongCount: prog.wrongCount || 0,
         accuracy: prog.accuracy || 0,
+        hasEverBeenMistaken: prog.hasEverBeenMistaken || false,
+        masteredUrgent: prog.masteredUrgent || false,
+        isMastered: isMastered,
+        reviewHistory: prog.reviewHistory || [],
         retention: retentionData.retention,
         forgettingRisk: retentionData.forgettingRisk,
         isDue: retentionData.isDue,
+        isOverdue: Boolean(retentionData.isOverdue),
         masteryLabel: masteryMeta.label,
         masteryBadge: masteryMeta.badge
       };
     });
+
+    this._cachedAllVocab = enrichedList;
+    return enrichedList;
   }
 
   /**
-   * 既存ゲーム・テストの出題対象単語リストを取得
-   * 1. 学習済み教材の単語（教科書・学習ノートに登場した単語）
-   * 2. 「覚える単語に追加」したあとで覚える単語
-   * @param {Object} options { includeAll: boolean }
-   */
-  /**
-   * 正式な学習対象単語を取得（教科書掲載単語 ＋ 「あとで覚える単語」から正式追加した単語 ＋ ファミリー追加語形）
+   * 正式な学習対象単語を取得（「すぐ覚える」＋「覚える」の両方を統合返却）
    * 「あとで覚える単語」に保管されているだけの単語は 100% 除外されます。
    * @param {Object} options { includeAll: boolean }
    */
@@ -182641,7 +182982,7 @@ class StorageService {
   }
 
   /**
-   * 「今覚える単語」（現在全ゲーム・テストの出題対象になっている単語リスト）を取得
+   * 「覚える」＋「すぐ覚える」（現在全ゲーム・テストの出題対象になっている単語リスト）を取得
    */
   static getActiveWords() {
     return this.getVocabulary();
@@ -182656,17 +182997,13 @@ class StorageService {
 
   /**
    * 「あとで覚える単語」（教材未登場の一時保管単語、および後で覚えるへ退避された単語）を取得
-   * 正式追加された単語は「あとで覚える単語」から自動的に消えます。
-   * options.includeAdded が true の場合のみ追加済みも含めて全件返却します。
    */
   static getLaterWords(options = {}) {
     const all = this.getAllVocabulary();
-    const allLater = all.filter(item => item.textbookStatus === 'later');
     if (options && options.includeAdded) {
       return all.filter(item => item.textbookStatus === 'later' || item.isDemotedToLater);
     }
-    // 正式登録済みの単語は「あとで覚える単語」から削除（消える）
-    return all.filter(item => !item.isActiveLearning); // return allLater.filter(item => !item.isAddedToLearning);
+    return all.filter(item => !item.isActiveLearning || item.learningTarget === 'later');
   }
 
   /**
@@ -182677,7 +183014,7 @@ class StorageService {
   }
 
   /**
-   * 「すぐ覚える単語」（最優先学習に指定された単語ID一覧）を取得
+   * 「すぐ覚える単語」（新規追加・3回連続正解達成前）のID一覧を取得
    */
   static getUrgentWordIds() {
     try {
@@ -182697,24 +183034,66 @@ class StorageService {
   }
 
   /**
-   * 「すぐ覚える単語」（最優先枠）の単語リストを取得
+   * 「すぐ覚える単語」（最優先学習枠）の単語リストを取得
    */
   static getUrgentWords() {
     return this.getAllVocabulary().filter(item => item.learningTarget === 'urgent' || item.isUrgentLearning);
   }
 
   /**
-   * 「今覚える単語」（通常の学習枠）の単語リストを取得
+   * 「覚える単語」（習得済み・通常長期復習枠）の単語リストを取得
    */
   static getNowWords() {
     return this.getAllVocabulary().filter(item => item.learningTarget === 'now');
   }
 
   /**
-   * 単語の登録先ターゲットを変更（'now' | 'urgent' | 'later'）
-   * 既存の学習進捗・SRSレベル・間違い履歴などは一切消去せず完全に保持します
+   * raw VOCABULARY リストを安全に取得（あとで覚える単語を含め全件）
    */
-  static setWordLearningTarget(wordId, target) {
+  static getRawVocabularyList() {
+    try {
+      const data = localStorage.getItem(STORAGE_KEYS.VOCABULARY);
+      const parsed = data ? JSON.parse(data) : initialVocabulary;
+      return Array.isArray(parsed) && parsed.length > 0 ? parsed : [...initialVocabulary];
+    } catch (_) {
+      return [...initialVocabulary];
+    }
+  }
+
+  /**
+   * 単語比較用の正規化キー
+   */
+  static _cleanVocabKey(str) {
+    return (str || '').toString().toLowerCase().trim().replace(/[\s\(\)（）.,!?:;«»"'\-]/g, '');
+  }
+
+  /**
+   * 既存単語との重複チェック（id一致、または モンゴル語＋日本語 一致）
+   */
+  static findDuplicateWord(item) {
+    if (!item) return null;
+    const all = this.getAllVocabulary();
+    if (item.id) {
+      const byId = all.find(v => v.id === item.id);
+      if (byId) return byId;
+    }
+    const mnKey = this._cleanVocabKey(item.mongolian || item.dictForm);
+    const jaKey = this._cleanVocabKey(item.japanese);
+    if (!mnKey) return null;
+    return all.find(v => {
+      const vMn = this._cleanVocabKey(v.mongolian || v.dictForm);
+      const vJa = this._cleanVocabKey(v.japanese);
+      if (vMn !== mnKey) return false;
+      if (!jaKey || !vJa) return true;
+      return vJa === jaKey;
+    }) || null;
+  }
+
+  /**
+   * 単語の登録先ターゲットを変更（'now' | 'urgent' | 'later'）
+   * 既存の追加日時（addedAt）・学習進捗・SRSレベル・間違い履歴などは一切消去せず完全に保持します
+   */
+  static setWordLearningTarget(wordId, target, options = {}) {
     if (!wordId || !['now', 'urgent', 'later'].includes(target)) return false;
 
     let urgentIds = new Set(this.getUrgentWordIds());
@@ -182739,29 +183118,205 @@ class StorageService {
     this.setItem('mongol_app_added_later_words_v1', Array.from(added));
     this.setItem('mongol_app_demoted_to_later_words_v1', Array.from(demoted));
 
-    // カスタム単語として VOCABULARY に登録されているものがあれば learningTarget も同期
+    // アクティブ学習対象（urgent / now）になった場合は、初回追加日時と忘却曲線スケジュールを確保（既存addedAt/履歴は上書きしない）
+    if (target === 'urgent' || target === 'now') {
+      this.initializeWordSchedule(wordId);
+    }
+
+    // カスタム単語またはVOCABULARY内の該当項目があれば learningTarget も安全に同期（rawリスト全体を更新）
     try {
-      const rawList = this.getVocabulary({ includeAll: true });
-      const item = rawList.find(v => v.id === wordId);
-      if (item) {
-        item.learningTarget = target;
-        item.textbookStatus = target === 'later' ? 'later' : 'textbook';
-        this.updateVocabularyItem(item);
+      const rawList = this.getRawVocabularyList();
+      const idx = rawList.findIndex(v => v.id === wordId);
+      if (idx !== -1) {
+        rawList[idx] = {
+          ...rawList[idx],
+          learningTarget: target,
+          textbookStatus: target === 'later' ? 'later' : 'textbook'
+        };
+        this.saveVocabulary(rawList);
       }
     } catch (e) {
       console.warn('Sync custom word learningTarget warning:', e);
     }
 
     this.clearVocabCache();
-    window.dispatchEvent(new CustomEvent('mongol_app_vocab_target_changed', { detail: { wordId, target } }));
+    if (typeof SyncService !== 'undefined' && SyncService.notifyDataChanged) {
+      SyncService.notifyDataChanged();
+    }
+    try {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('mongol_app_vocab_target_changed', { detail: { wordId, target } }));
+        window.dispatchEvent(new CustomEvent('mongol_app_added_words_updated', { detail: { wordId, target } }));
+        window.dispatchEvent(new CustomEvent('mongol_app_storage_updated'));
+      }
+    } catch (_) {}
     return true;
   }
 
   /**
-   * 今日の忘却曲線復習予定の単語リスト（復習期日が到来している単語）
+   * 複数の単語を一括で「すぐ覚える」に追加（重複登録防止・追加日時記録・既存履歴保持）
+   */
+  static addWordsToUrgent(wordIds = []) {
+    if (!Array.isArray(wordIds) || wordIds.length === 0) {
+      return { addedCount: 0, skippedCount: 0, addedIds: [] };
+    }
+
+    const uniqueIds = Array.from(new Set(wordIds.filter(Boolean)));
+    const allVocab = this.getAllVocabulary();
+    const vocabMap = new Map(allVocab.map(v => [v.id, v]));
+
+    let urgentIds = new Set(this.getUrgentWordIds());
+    let added = new Set(this.getAddedLaterWordIds());
+    let demoted = new Set(this.getDemotedToLaterWordIds());
+    const progressMap = this.getAllWordProgress();
+    const rawList = this.getRawVocabularyList();
+    let rawChanged = false;
+    const nowIso = new Date().toISOString();
+
+    const addedIds = [];
+    let skippedCount = 0;
+
+    uniqueIds.forEach(id => {
+      const existing = vocabMap.get(id);
+      // すでに「すぐ覚える」または「覚える」に登録済みの場合は重複追加しない
+      if (existing && (existing.learningTarget === 'urgent' || existing.learningTarget === 'now')) {
+        skippedCount += 1;
+        return;
+      }
+
+      urgentIds.add(id);
+      added.add(id);
+      demoted.delete(id);
+
+      // 追加日時とDay-0忘却曲線スケジュールを記録（既存のaddedAtや学習履歴は上書きしない）
+      progressMap[id] = SrsService.createInitialSchedule(progressMap[id] || {}, id, nowIso);
+
+      const rawIdx = rawList.findIndex(v => v.id === id);
+      if (rawIdx !== -1) {
+        rawList[rawIdx] = {
+          ...rawList[rawIdx],
+          learningTarget: 'urgent',
+          textbookStatus: 'textbook'
+        };
+        rawChanged = true;
+      }
+
+      addedIds.push(id);
+    });
+
+    if (addedIds.length > 0) {
+      this.saveUrgentWordIds(Array.from(urgentIds));
+      this.setItem('mongol_app_added_later_words_v1', Array.from(added));
+      this.setItem('mongol_app_demoted_to_later_words_v1', Array.from(demoted));
+      localStorage.setItem(STORAGE_KEYS.WORD_PROGRESS, JSON.stringify(progressMap));
+      if (rawChanged) {
+        this.saveVocabulary(rawList);
+      }
+      this.clearVocabCache();
+
+      if (typeof SyncService !== 'undefined' && SyncService.notifyDataChanged) {
+        SyncService.notifyDataChanged();
+      }
+      try {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('mongol_app_vocab_target_changed', { detail: { wordIds: addedIds, target: 'urgent' } }));
+          window.dispatchEvent(new CustomEvent('mongol_app_added_words_updated', { detail: { wordIds: addedIds, action: 'bulk_urgent' } }));
+          window.dispatchEvent(new CustomEvent('mongol_app_storage_updated'));
+        }
+      } catch (_) {}
+    }
+
+    return {
+      addedCount: addedIds.length,
+      skippedCount,
+      addedIds
+    };
+  }
+
+  /**
+   * 学習用の優先度付きランダム並び替え（全モード共通出題エンジン）
+   * 1. 重複IDを排除
+   * 2. 短時間（5分以内）に直近学習した単語を後ろに回し連続出題を防止
+   * 3. 忘却曲線期限切れ（isOverdue）・誤答が多い単語・「すぐ覚える」の優先復習単語を上位に混ぜつつランダム性を維持
+   */
+  static prioritizeWordsForStudy(list = [], options = {}) {
+    if (!Array.isArray(list) || list.length === 0) return [];
+
+    // 重複排除
+    const seen = new Set();
+    const deduped = [];
+    for (const item of list) {
+      if (!item || !item.id) continue;
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      deduped.push(item);
+    }
+
+    const shuffleLocal = (arr) => {
+      const a = [...arr];
+      for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+      }
+      return a;
+    };
+
+    const nowMs = Date.now();
+    const cooldownMs = (options && options.cooldownMs) || (5 * 60 * 1000);
+
+    const isInCooldown = (w) => {
+      if (deduped.length <= 5) return false; // 単語数が少ない場合は除外/遅延を緩める
+      const recentMem = this._recentShownWords && this._recentShownWords[w.id];
+      if (recentMem && (nowMs - recentMem < cooldownMs)) return true;
+      if (w.lastLearnedAt) {
+        const t = new Date(w.lastLearnedAt).getTime();
+        if (!isNaN(t) && (nowMs - t < cooldownMs)) return true;
+      }
+      return false;
+    };
+
+    const tier1OverdueOrMistake = []; // 期限超過 / 誤答あり / すぐ覚える(要復習)
+    const tier2UrgentOrDue = [];      // すぐ覚える(未完了) / 今日復習 / 高リスク
+    const tier3NormalMix = [];        // 通常の「覚える」単語
+    const tier4Cooldown = [];         // 直近数分以内に回答した単語（後ろへ回す）
+
+    for (const w of deduped) {
+      if (isInCooldown(w)) {
+        tier4Cooldown.push(w);
+        continue;
+      }
+
+      const hasMistakes = Boolean((w.wrongCount && w.wrongCount > 0) || w.hasEverBeenMistaken);
+      const isUrgent = w.learningTarget === 'urgent' || w.isUrgentLearning;
+      const isOverdue = Boolean(w.isOverdue);
+      const isDue = Boolean(w.isDue);
+      const isHighRisk = Boolean(w.forgettingRisk >= 60);
+
+      if (isOverdue || (hasMistakes && w.srsLevel < 6) || (isUrgent && isDue)) {
+        tier1OverdueOrMistake.push(w);
+      } else if (isUrgent || isDue || isHighRisk) {
+        tier2UrgentOrDue.push(w);
+      } else {
+        tier3NormalMix.push(w);
+      }
+    }
+
+    // tier1, tier2, tier3 を各層ランダム化しつつ、すぐ覚える・覚えるの両方を自然に統合
+    const result = [
+      ...shuffleLocal(tier1OverdueOrMistake),
+      ...shuffleLocal(tier2UrgentOrDue),
+      ...shuffleLocal(tier3NormalMix),
+      ...shuffleLocal(tier4Cooldown)
+    ];
+
+    return result;
+  }
+
+  /**
+   * 今日の忘却曲線復習予定の単語リスト（復習期日が到来・超過している単語）
    */
   static getDueReviewWords() {
-    return this.getVocabulary().filter(v => v.srsLevel > 0 && v.isDue);
+    return this.getVocabulary().filter(v => (v.srsLevel > 0 || v.learningTarget === 'urgent') && v.isDue);
   }
 
   /**
@@ -182790,69 +183345,108 @@ class StorageService {
     localStorage.setItem(STORAGE_KEYS.VOCABULARY, JSON.stringify(items));
   }
 
-  static addVocabularyItem(item, target = 'now') {
-    const rawList = [];
-    try {
-      const data = localStorage.getItem(STORAGE_KEYS.VOCABULARY);
-      const parsed = data ? JSON.parse(data) : [];
-      rawList.push(...parsed);
-    } catch(e) {}
+  /**
+   * 単一単語を新規登録（ルールにより新規追加は自動的に「すぐ覚える」へ登録・重複防止・追加日時記録）
+   */
+  static addVocabularyItem(item, target = 'urgent') {
+    const effectiveTarget = (target === 'later') ? 'later' : 'urgent';
+    const existing = this.findDuplicateWord(item);
 
+    if (existing) {
+      if (existing.learningTarget === 'later' && effectiveTarget !== 'later') {
+        this.setWordLearningTarget(existing.id, effectiveTarget);
+        return { ...existing, learningTarget: effectiveTarget, _promotedFromExisting: true, _skippedDuplicate: false };
+      }
+      return { ...existing, _skippedDuplicate: true };
+    }
+
+    const rawList = this.getRawVocabularyList();
+    const nowIso = new Date().toISOString();
     const newItem = {
       ...item,
       id: item.id || `v_custom_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-      learningTarget: target,
-      textbookStatus: target === 'later' ? 'later' : 'textbook',
+      learningTarget: effectiveTarget,
+      textbookStatus: effectiveTarget === 'later' ? 'later' : 'textbook',
       wrongCount: item.wrongCount || 0,
       srsLevel: item.srsLevel || 0,
       isMastered: false,
-      createdAt: new Date().toISOString()
+      addedAt: nowIso,
+      createdAt: nowIso
     };
 
     rawList.unshift(newItem);
     this.saveVocabulary(rawList);
 
-    // ターゲット別の個別セットに反映
-    this.setWordLearningTarget(newItem.id, target);
+    if (effectiveTarget !== 'later') {
+      this.initializeWordSchedule(newItem.id, nowIso);
+    }
+    this.setWordLearningTarget(newItem.id, effectiveTarget);
 
     return newItem;
   }
 
-  static addVocabularyBatch(items, defaultTarget = 'now') {
-    const rawList = [];
-    try {
-      const data = localStorage.getItem(STORAGE_KEYS.VOCABULARY);
-      const parsed = data ? JSON.parse(data) : [];
-      rawList.push(...parsed);
-    } catch(e) {}
+  /**
+   * 複数単語を一括登録（ルールにより新規追加は自動的に「すぐ覚える」へ登録・重複防止・追加日時記録）
+   */
+  static addVocabularyBatch(items, defaultTarget = 'urgent') {
+    const fallbackTarget = (defaultTarget === 'later') ? 'later' : 'urgent';
+    const rawList = this.getRawVocabularyList();
+    const nowIso = new Date().toISOString();
 
-    const formatted = items.map(item => {
-      const target = item.learningTarget || defaultTarget || 'now';
-      return {
+    const formattedNew = [];
+    const promotedIds = [];
+    let skippedCount = 0;
+
+    items.forEach(item => {
+      const itemTarget = (item.learningTarget === 'later') ? 'later' : fallbackTarget;
+      const existing = this.findDuplicateWord(item) ||
+        formattedNew.find(f => this._cleanVocabKey(f.mongolian || f.dictForm) === this._cleanVocabKey(item.mongolian || item.dictForm) &&
+                               this._cleanVocabKey(f.japanese) === this._cleanVocabKey(item.japanese));
+
+      if (existing) {
+        if (existing.learningTarget === 'later' && itemTarget !== 'later' && !promotedIds.includes(existing.id)) {
+          promotedIds.push(existing.id);
+        } else {
+          skippedCount += 1;
+        }
+        return;
+      }
+
+      formattedNew.push({
         ...item,
-        id: item.id || `v_custom_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-        learningTarget: target,
-        textbookStatus: target === 'later' ? 'later' : 'textbook',
+        id: item.id || `v_custom_${Date.now()}_${Math.random().toString(36).substring(2, 6)}_${formattedNew.length}`,
+        learningTarget: itemTarget,
+        textbookStatus: itemTarget === 'later' ? 'later' : 'textbook',
         wrongCount: item.wrongCount || 0,
         srsLevel: item.srsLevel || 0,
         isMastered: false,
-        createdAt: new Date().toISOString()
-      };
+        addedAt: nowIso,
+        createdAt: nowIso
+      });
     });
 
-    const merged = [...formatted, ...rawList];
-    this.saveVocabulary(merged);
+    if (formattedNew.length > 0) {
+      const merged = [...formattedNew, ...rawList];
+      this.saveVocabulary(merged);
 
-    // 各アイテムのターゲット設定
-    formatted.forEach(item => {
-      this.setWordLearningTarget(item.id, item.learningTarget || defaultTarget || 'now');
-    });
+      formattedNew.forEach(item => {
+        if (item.learningTarget !== 'later') {
+          this.initializeWordSchedule(item.id, nowIso);
+        }
+        this.setWordLearningTarget(item.id, item.learningTarget);
+      });
+    }
 
-    return formatted.length;
+    if (promotedIds.length > 0) {
+      this.addWordsToUrgent(promotedIds);
+    }
+
+    return formattedNew.length + promotedIds.length;
   }
 
   static updateVocabularyItem(updated) {
-    const list = this.getVocabulary();
+    if (!updated || !updated.id) return false;
+    const list = this.getRawVocabularyList();
     const idx = list.findIndex(v => v.id === updated.id);
     if (idx !== -1) {
       list[idx] = { ...list[idx], ...updated };
@@ -182863,7 +183457,7 @@ class StorageService {
   }
 
   static deleteVocabularyItem(id) {
-    const list = this.getVocabulary().filter(v => v.id !== id);
+    const list = this.getRawVocabularyList().filter(v => v.id !== id);
     this.saveVocabulary(list);
   }
 
@@ -183890,17 +184484,18 @@ class StorageService {
 
   // --- 日別統計・連続学習日数（ストリーク） ---
   static getDailyStats() {
+    const today = SrsService.getTodayString();
     try {
       const data = localStorage.getItem(STORAGE_KEYS.DAILY_STATS);
-      return data ? JSON.parse(data) : { streak: 1, lastStudyDate: new Date().toISOString().split('T')[0], todayCount: 0 };
+      return data ? JSON.parse(data) : { streak: 1, lastStudyDate: today, todayCount: 0 };
     } catch (e) {
-      return { streak: 1, lastStudyDate: new Date().toISOString().split('T')[0], todayCount: 0 };
+      return { streak: 1, lastStudyDate: today, todayCount: 0 };
     }
   }
 
   static incrementTodayCount(count = 1) {
     const stats = this.getDailyStats();
-    const today = new Date().toISOString().split('T')[0];
+    const today = SrsService.getTodayString();
     if (stats.lastStudyDate !== today) {
       stats.lastStudyDate = today;
       stats.todayCount = 0;
@@ -183911,16 +184506,18 @@ class StorageService {
 
   static updateStreak() {
     const stats = this.getDailyStats();
-    const today = new Date().toISOString().split('T')[0];
-    const lastDate = stats.lastStudyDate;
+    const today = SrsService.getTodayString();
+    const lastDate = stats.lastStudyDate ? SrsService.toLocalDateString(stats.lastStudyDate) : null;
 
     if (!lastDate) {
       stats.streak = 1;
       stats.lastStudyDate = today;
       stats.todayCount = 0;
     } else if (lastDate !== today) {
-      const last = new Date(lastDate);
-      const now = new Date(today);
+      const [ly, lm, ld] = lastDate.split('-').map(Number);
+      const [ny, nm, nd] = today.split('-').map(Number);
+      const last = new Date(ly, lm - 1, ld);
+      const now = new Date(ny, nm - 1, nd);
       const diffDays = Math.round((now - last) / (1000 * 60 * 60 * 24));
 
       if (diffDays === 1) {
@@ -183953,10 +184550,13 @@ class StorageService {
   // --- バックアップ（JSON） ---
   static exportAllDataJSON() {
     const payload = {
-      version: "2.0",
+      version: "2.1",
       exportDate: new Date().toISOString(),
-      vocabulary: this.getVocabulary(),
+      vocabulary: this.getRawVocabularyList(),
       wordProgress: this.getAllWordProgress(),
+      urgentWordIds: this.getUrgentWordIds(),
+      addedLaterWordIds: this.getAddedLaterWordIds(),
+      demotedToLaterWordIds: this.getDemotedToLaterWordIds(),
       grammar: this.getGrammar(),
       grammarQuizzes: this.getGrammarQuizzes(),
       declensionQuizzes: this.getDeclensionQuizzes(),
@@ -183982,6 +184582,15 @@ class StorageService {
       }
       if (parsed.wordProgress && typeof parsed.wordProgress === 'object') {
         localStorage.setItem(STORAGE_KEYS.WORD_PROGRESS, JSON.stringify(parsed.wordProgress));
+      }
+      if (Array.isArray(parsed.urgentWordIds)) {
+        this.saveUrgentWordIds(parsed.urgentWordIds);
+      }
+      if (Array.isArray(parsed.addedLaterWordIds)) {
+        this.setItem('mongol_app_added_later_words_v1', parsed.addedLaterWordIds);
+      }
+      if (Array.isArray(parsed.demotedToLaterWordIds)) {
+        this.setItem('mongol_app_demoted_to_later_words_v1', parsed.demotedToLaterWordIds);
       }
       if (parsed.grammar && Array.isArray(parsed.grammar)) {
         this.saveGrammar(parsed.grammar);
@@ -184019,6 +184628,7 @@ class StorageService {
       if (parsed.gameStats && typeof parsed.gameStats === 'object') {
         this.saveGameStats(parsed.gameStats);
       }
+      this.clearVocabCache();
       SyncService.triggerSync();
       return { success: true, count: parsed.vocabulary?.length || 0 };
     } catch (err) {
@@ -189092,291 +189702,457 @@ class ThemeModal {
 
 
 // === js/components/LaterWords.js ===
-// 今覚える単語 ＆ あとで覚える単語 総合管理コンポーネント
-// 今覚える単語の一覧表示・ワンタップで後で覚えるへ移動、および後で覚える単語からワンタップで今覚えるへ追加
+// 単語カテゴリー総合管理コンポーネント（⚡ すぐ覚える / 📚 覚える / ⏳ あとで覚える）
+// 一括選択・ランダム30語追加・3回連続正解の自動習得進捗・忘却曲線スケジュール表示に対応
+
 
 
 
 
 class LaterWordsComponent {
-  static currentMode = 'later'; // 'active' (今覚える単語) | 'later' (あとで覚える単語)
+  static currentMode = 'later'; // 'urgent' (すぐ覚える) | 'active' (覚える) | 'later' (あとで覚える)
   static searchTerm = '';
   static selectedPos = 'all';
-  static selectedStatus = 'all'; // 'all' | 'unlearned' | 'learning' | 'retaining' | 'mastered' (active) / 'unadded' | 'added' (later)
-  static sortOrder = 'default';  // 'default' | 'ja_asc' | 'mn_asc' | 'pos' | 'srs'
+  static selectedStatus = 'all';
+  static sortOrder = 'default';
+  static selectedWordIds = new Set();
+  static displayLimit = 80;
+  static lastAddedNotice = '';
 
   static render(container, onNavigate, options = {}) {
     if (!container) return;
+    this._container = container;
+    this._onNavigate = onNavigate;
 
     if (options && options.mode) {
       this.currentMode = options.mode;
+      this.selectedWordIds.clear();
+      this.displayLimit = 80;
+      this.lastAddedNotice = '';
     }
 
-    const activeWords = StorageService.getActiveWords ? StorageService.getActiveWords() : StorageService.getVocabulary();
+    const urgentWords = StorageService.getUrgentWords ? StorageService.getUrgentWords() : [];
+    const nowWords = StorageService.getNowWords ? StorageService.getNowWords() : [];
     const laterWords = StorageService.getLaterWords ? StorageService.getLaterWords() : [];
-    const textbookWords = StorageService.getTextbookWords ? StorageService.getTextbookWords() : [];
-    const promotedWords = StorageService.getPromotedLaterWords ? StorageService.getPromotedLaterWords() : [];
-    const demotedIds = StorageService.getDemotedToLaterWordIds ? StorageService.getDemotedToLaterWordIds() : [];
+    const overdueCount = [...urgentWords, ...nowWords].filter(w => w.isOverdue).length;
 
-    const activeCount = activeWords.length;
+    const urgentCount = urgentWords.length;
+    const nowCount = nowWords.length;
     const laterCount = laterWords.length;
-    const promotedCount = promotedWords.length;
-    const textbookCount = textbookWords.length;
 
+    const isUrgentMode = (this.currentMode === 'urgent');
     const isActiveMode = (this.currentMode === 'active');
+    const isLaterMode = (!isUrgentMode && !isActiveMode);
 
     container.innerHTML = `
-      <div class="animate-fade-in space-y-5 max-w-5xl mx-auto px-4 py-4 sm:py-6">
+      <div class="animate-fade-in space-y-4 max-w-5xl mx-auto px-3 sm:px-4 py-4 sm:py-6">
         
-        <!-- モード切替タブ（今覚える単語 ↔ あとで覚える単語） -->
-        <div class="flex items-center justify-center p-1.5 bg-slate-200/80 dark:bg-slate-800 rounded-2xl max-w-lg mx-auto shadow-inner">
-          <button type="button" id="tab-mode-active" class="flex-1 py-2.5 px-4 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center justify-center gap-2 cursor-pointer ${
-            isActiveMode 
-              ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-sm' 
+        <!-- 3カテゴリー切替タブ（⚡ すぐ覚える / 📚 覚える / ⏳ あとで覚える） -->
+        <div class="grid grid-cols-3 gap-1.5 p-1.5 bg-slate-200/80 dark:bg-slate-800 rounded-2xl max-w-2xl mx-auto shadow-inner">
+          <button type="button" id="tab-mode-urgent" class="py-2.5 px-2 sm:px-3 rounded-xl text-[11px] sm:text-xs font-black transition-all flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 cursor-pointer ${
+            isUrgentMode
+              ? 'bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-400 shadow-sm ring-1 ring-amber-300'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }">
-            <span class="text-base">📚</span>
-            <span>今覚える単語</span>
-            <span class="text-[11px] py-0.5 px-2 rounded-full font-bold ${
-              isActiveMode ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300' : 'bg-slate-300/60 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
-            }">${activeCount}語</span>
+            <span>⚡ すぐ覚える</span>
+            <span class="text-[10px] py-0.5 px-2 rounded-full font-bold ${
+              isUrgentMode ? 'bg-amber-100 text-amber-800' : 'bg-slate-300/60 text-slate-700'
+            }" id="badge-count-urgent">${urgentCount}語</span>
+          </button>
+
+          <button type="button" id="tab-mode-active" class="py-2.5 px-2 sm:px-3 rounded-xl text-[11px] sm:text-xs font-black transition-all flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 cursor-pointer ${
+            isActiveMode 
+              ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-sm ring-1 ring-emerald-300' 
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+          }">
+            <span>📚 覚える</span>
+            <span class="text-[10px] py-0.5 px-2 rounded-full font-bold ${
+              isActiveMode ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-300/60 text-slate-700'
+            }" id="badge-count-now">${nowCount}語</span>
           </button>
           
-          <button type="button" id="tab-mode-later" class="flex-1 py-2.5 px-4 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center justify-center gap-2 cursor-pointer ${
-            !isActiveMode 
-              ? 'bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-400 shadow-sm' 
+          <button type="button" id="tab-mode-later" class="py-2.5 px-2 sm:px-3 rounded-xl text-[11px] sm:text-xs font-black transition-all flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 cursor-pointer ${
+            isLaterMode 
+              ? 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 shadow-sm ring-1 ring-slate-300' 
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }">
-            <span class="text-base">⏳</span>
-            <span>あとで覚える単語</span>
-            <span class="text-[11px] py-0.5 px-2 rounded-full font-bold ${
-              !isActiveMode ? 'bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300' : 'bg-slate-300/60 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
-            }">${laterCount}語</span>
+            <span>⏳ あとで覚える</span>
+            <span class="text-[10px] py-0.5 px-2 rounded-full font-bold ${
+              isLaterMode ? 'bg-slate-200 text-slate-800' : 'bg-slate-300/60 text-slate-700'
+            }" id="badge-count-later">${laterCount}語</span>
           </button>
         </div>
 
         <!-- ヘッダーバナー -->
-        <div class="rounded-3xl p-5 sm:p-7 text-white shadow-lg relative overflow-hidden transition-all ${
-          isActiveMode
-            ? 'bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700'
-            : 'bg-gradient-to-r from-amber-600 via-orange-600 to-amber-700'
+        <div class="rounded-3xl p-4 sm:p-6 text-white shadow-lg relative overflow-hidden transition-all ${
+          isUrgentMode
+            ? 'bg-gradient-to-r from-amber-500 via-orange-600 to-rose-600'
+            : (isActiveMode
+                ? 'bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700'
+                : 'bg-gradient-to-r from-slate-700 via-slate-800 to-slate-900')
         }">
           <div class="absolute -right-10 -bottom-10 w-44 h-44 bg-white/10 rounded-full blur-2xl pointer-events-none"></div>
 
           <div class="relative z-10 space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div class="flex items-center gap-3">
-                <span class="text-3xl sm:text-4xl">${isActiveMode ? '📚' : '⏳'}</span>
+                <span class="text-3xl sm:text-4xl">${isUrgentMode ? '⚡' : (isActiveMode ? '📚' : '⏳')}</span>
                 <div>
-                  <h2 class="text-xl sm:text-2xl font-black tracking-wide leading-tight flex items-center gap-2">
-                    ${isActiveMode ? '今覚える単語' : 'あとで覚える単語'}
-                    <span class="text-[11px] font-bold bg-white/20 text-white px-2.5 py-0.5 rounded-full border border-white/30">
-                      ${isActiveMode ? '正式な登録単語数（全ゲーム出題中）' : '教材未登場の一時保管'}
-                    </span>
+                  <h2 class="text-lg sm:text-2xl font-black tracking-wide leading-tight flex flex-wrap items-center gap-2">
+                    <span>${isUrgentMode ? 'すぐ覚える単語（新規・最優先）' : (isActiveMode ? '覚える単語（習得済・長期復習）' : 'あとで覚える単語（保管庫）')}</span>
                   </h2>
-                  <p class="text-xs sm:text-sm text-white/90 mt-0.5">
-                    ${isActiveMode 
-                      ? '現在アプリの単語ゲーム・単語テスト・日本語訳テスト・シャドーイング・忘却曲線に出題されている単語です。' 
-                      : '教科書・練習問題集・文法ハンドブック・学習ノートと照合し、将来学習するための一時保管単語です。'}
+                  <p class="text-xs text-white/90 mt-0.5">
+                    ${isUrgentMode
+                      ? '新しく追加した単語は自動的にここへ入ります。全学習モード共通で3回連続正解すると「覚える」へ自動移動します。'
+                      : (isActiveMode
+                          ? '3回連続正解で習得した単語や教材の基本単語です。習得後も忘却曲線に基づいて長期的に復習出題されます。'
+                          : '現在はテスト対象外です。4つの方法で「すぐ覚える」に追加すると即座に学習と忘却曲線がスタートします。')}
                   </p>
                 </div>
               </div>
 
-              <!-- ホームへ戻るボタン -->
-              <button type="button" id="btn-back-home" class="px-3.5 py-2 bg-white/15 hover:bg-white/25 border border-white/30 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-xs cursor-pointer">
-                <span>🏠</span>
-                <span>ホームへ</span>
-              </button>
-            </div>
-
-            <!-- 統計バッジ -->
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2">
-              <div class="bg-black/20 backdrop-blur-xs rounded-2xl p-2.5 border border-white/15">
-                <div class="text-[10px] text-white/80 font-bold">📚 正式な登録単語数</div>
-                <div class="text-lg font-black mt-0.5 text-white" id="stat-formal-count">${activeCount}<span class="text-xs font-normal ml-0.5">語</span></div>
-                <div class="text-[10px] text-emerald-300 font-semibold">全ゲーム・テスト出題</div>
-              </div>
-
-              <div class="bg-black/20 backdrop-blur-xs rounded-2xl p-2.5 border border-white/15">
-                <div class="text-[10px] text-white/80 font-bold">⏳ あとで覚える単語</div>
-                <div class="text-lg font-black mt-0.5 text-white" id="stat-unadded-count">${laterCount}<span class="text-xs font-normal ml-0.5">語</span></div>
-                <div class="text-[10px] text-amber-200 opacity-90">一時保管（出題除外）</div>
-              </div>
-
-              <div class="bg-black/20 backdrop-blur-xs rounded-2xl p-2.5 border border-white/15">
-                <div class="text-[10px] text-white/80 font-bold">🎯 ゲームに追加済み</div>
-                <div class="text-lg font-black mt-0.5 text-emerald-300" id="stat-added-count">${promotedCount}<span class="text-xs font-normal ml-0.5">語</span></div>
-                <div class="text-[10px] text-white/90">あとで覚えるから昇格</div>
-              </div>
-
-              <div class="bg-black/20 backdrop-blur-xs rounded-2xl p-2.5 border border-white/15">
-                <div class="text-[10px] text-white/80 font-bold">📖 教科書掲載基本語</div>
-                <div class="text-lg font-black mt-0.5 text-white">${textbookCount}<span class="text-xs font-normal ml-0.5">語</span></div>
-                <div class="text-[10px] text-white/80">教材で確認済み</div>
+              <div class="flex items-center gap-2">
+                ${isUrgentMode && urgentCount > 0 ? `
+                  <button type="button" id="btn-test-urgent-now" class="px-3.5 py-2 bg-white text-orange-700 hover:bg-amber-50 rounded-xl text-xs font-black transition-all shadow-xs cursor-pointer">
+                    🎯 すぐ覚えるテスト (${urgentCount}語)
+                  </button>
+                ` : ''}
+                <button type="button" id="btn-back-home" class="px-3.5 py-2 bg-white/15 hover:bg-white/25 border border-white/30 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-xs cursor-pointer">
+                  <span>🏠</span>
+                  <span>ホームへ</span>
+                </button>
               </div>
             </div>
 
-            <!-- 説明ガイド -->
-            <div class="text-[11px] sm:text-xs rounded-xl p-2.5 border text-white/95 leading-relaxed ${
-              isActiveMode ? 'bg-emerald-900/40 border-emerald-400/30' : 'bg-amber-900/40 border-amber-400/30'
-            }">
-              ${isActiveMode 
-                ? '💡 各単語の<strong>「⏳ 後で覚える単語に移動」</strong>を押すと、ワンタップで出題対象から外して「あとで覚える単語」へ移動できます。いつでも再追加できます。' 
-                : '💡 各単語の<strong>「＋ 覚える単語に追加」</strong>を押すと、ワンタップで<strong>すべての既存ゲーム・テストの出題対象に追加</strong>されます。追加後は何度でも削除・再追加できます。'}
+            <!-- 3カテゴリー ＆ 忘却曲線サマリー -->
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+              <div class="bg-black/20 backdrop-blur-xs rounded-2xl p-2.5 border border-white/15">
+                <div class="text-[10px] text-white/80 font-bold">⚡ すぐ覚える（0〜2/3）</div>
+                <div class="text-base sm:text-lg font-black text-amber-300" id="stat-urgent-count">${urgentCount}<span class="text-xs font-normal ml-0.5 text-white">語</span></div>
+                <div class="text-[10px] text-white/80">テスト出題中・3連続で卒業</div>
+              </div>
+
+              <div class="bg-black/20 backdrop-blur-xs rounded-2xl p-2.5 border border-white/15">
+                <div class="text-[10px] text-white/80 font-bold">📚 覚える（習得・長期復習）</div>
+                <div class="text-base sm:text-lg font-black text-emerald-300" id="stat-now-count">${nowCount}<span class="text-xs font-normal ml-0.5 text-white">語</span></div>
+                <div class="text-[10px] text-white/80">テスト出題中・忘却曲線継続</div>
+              </div>
+
+              <div class="bg-black/20 backdrop-blur-xs rounded-2xl p-2.5 border border-white/15">
+                <div class="text-[10px] text-white/80 font-bold">⏳ あとで覚える</div>
+                <div class="text-base sm:text-lg font-black text-white" id="stat-later-count">${laterCount}<span class="text-xs font-normal ml-0.5">語</span></div>
+                <div class="text-[10px] text-white/75">今は出題しない単語</div>
+              </div>
+
+              <div class="bg-black/20 backdrop-blur-xs rounded-2xl p-2.5 border border-white/15">
+                <div class="text-[10px] text-white/80 font-bold">⚠️ 復習期限到来/超過</div>
+                <div class="text-base sm:text-lg font-black ${overdueCount > 0 ? 'text-rose-300' : 'text-white'}">${overdueCount}<span class="text-xs font-normal ml-0.5 text-white">語</span></div>
+                <div class="text-[10px] text-white/80">次回テストで優先出題</div>
+              </div>
             </div>
           </div>
         </div>
 
+        <!-- 4つの追加方法アクションバー（「あとで覚える」モード時に表示） -->
+        ${isLaterMode ? `
+          <div id="bulk-add-toolbar" class="bg-gradient-to-br from-amber-50 to-orange-50 dark:from-slate-900 dark:to-slate-800 rounded-2xl p-4 border-2 border-amber-300 dark:border-amber-700 shadow-sm space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 class="text-xs sm:text-sm font-black text-amber-950 dark:text-amber-200 flex items-center gap-1.5">
+                  <span>🚀</span> 4つの追加方法（「すぐ覚える」へ一括・選択追加）
+                </h3>
+                <p class="text-[11px] text-amber-800 dark:text-amber-300">
+                  追加した単語は自動的に「⚡ すぐ覚える」に登録され、追加日時を起点に忘却曲線が設定されます（重複登録は自動スキップ）。
+                </p>
+              </div>
+              <div class="text-xs font-black bg-white dark:bg-slate-950 px-3 py-1.5 rounded-xl border border-amber-300 text-amber-900 dark:text-amber-200 shadow-2xs">
+                選択中: <span id="label-selected-count" class="text-orange-600 font-black">${this.selectedWordIds.size}</span> 語
+              </div>
+            </div>
+
+            <!-- 4つのアクションボタン群 -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+              <button type="button" id="btn-add-all-filtered" class="py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl text-xs shadow-xs transition active:scale-98 flex items-center justify-center gap-1.5 cursor-pointer">
+                <span>①</span>
+                <span>すべての単語を追加</span>
+              </button>
+
+              <button type="button" id="btn-add-random-30" class="py-2.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-xl text-xs shadow-xs transition active:scale-98 flex items-center justify-center gap-1.5 cursor-pointer">
+                <span>②</span>
+                <span>🎲 30個ランダムに追加</span>
+              </button>
+
+              <button type="button" id="btn-add-selected-words" class="py-2.5 px-3 ${this.selectedWordIds.size > 0 ? 'bg-amber-600 hover:bg-amber-700 text-white shadow-xs' : 'bg-slate-200 text-slate-500 cursor-not-allowed'} font-black rounded-xl text-xs transition active:scale-98 flex items-center justify-center gap-1.5 cursor-pointer" ${this.selectedWordIds.size === 0 ? 'disabled' : ''}>
+                <span>③</span>
+                <span>選択した単語を追加 (<span id="btn-selected-count">${this.selectedWordIds.size}</span>)</span>
+              </button>
+
+              <div class="flex gap-1.5">
+                <button type="button" id="btn-select-all-visible" class="flex-1 py-2.5 px-2 bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 font-bold rounded-xl text-[11px] transition cursor-pointer">
+                  ☑️ すべて選択
+                </button>
+                <button type="button" id="btn-deselect-all" class="flex-1 py-2.5 px-2 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-bold rounded-xl text-[11px] transition cursor-pointer">
+                  ⬜ 選択解除
+                </button>
+              </div>
+            </div>
+
+            <div class="text-[11px] text-amber-900/90 dark:text-amber-300 flex items-center gap-1.5">
+              <span>④</span>
+              <span>ひとつだけ追加したい場合は、下の各単語カードの<strong>「＋ すぐ覚えるに追加」</strong>を押してください（一覧に留まり連続操作できます）。</span>
+            </div>
+
+            <div id="bulk-add-feedback" class="${this.lastAddedNotice ? '' : 'hidden'} p-2.5 rounded-xl bg-emerald-100 border border-emerald-300 text-emerald-950 text-xs font-black flex items-center justify-between">
+              <span id="bulk-add-feedback-text">${this.lastAddedNotice}</span>
+              <button type="button" id="btn-dismiss-notice" class="text-emerald-700 hover:text-emerald-950 font-bold text-xs cursor-pointer">✕</button>
+            </div>
+          </div>
+        ` : ''}
+
         <!-- コントロールバー（検索・フィルター・並び替え） -->
-        <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 shadow-xs space-y-3">
-          <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
+        <div class="bg-white dark:bg-slate-900 rounded-2xl p-3.5 sm:p-4 border border-slate-200 dark:border-slate-800 shadow-xs space-y-3">
+          <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
             
-            <!-- 検索窓 -->
             <div class="sm:col-span-5 relative">
               <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">🔍</span>
               <input type="text" id="input-search-later" placeholder="モンゴル語・日本語で検索..." value="${this.searchTerm}" class="w-full pl-9 pr-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:outline-hidden focus:border-emerald-500 text-slate-800 dark:text-slate-100 font-medium">
             </div>
 
-            <!-- 品詞フィルター -->
-            <div class="sm:col-span-3">
-              <select id="select-pos-later" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:outline-hidden focus:border-emerald-500 text-slate-800 dark:text-slate-100 font-bold">
+            <div class="sm:col-span-2">
+              <select id="select-pos-later" class="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:outline-hidden focus:border-emerald-500 text-slate-800 dark:text-slate-100 font-bold">
                 <option value="all">品詞: すべて</option>
-                <option value="verb" ${this.selectedPos === 'verb' ? 'selected' : ''}>動詞のみ</option>
-                <option value="noun" ${this.selectedPos === 'noun' ? 'selected' : ''}>名詞のみ</option>
-                <option value="adj" ${this.selectedPos === 'adj' ? 'selected' : ''}>形容詞のみ</option>
-                <option value="adv" ${this.selectedPos === 'adv' ? 'selected' : ''}>副詞のみ</option>
-                <option value="other" ${this.selectedPos === 'other' ? 'selected' : ''}>あいさつ・その他</option>
+                <option value="verb" ${this.selectedPos === 'verb' ? 'selected' : ''}>動詞</option>
+                <option value="noun" ${this.selectedPos === 'noun' ? 'selected' : ''}>名詞</option>
+                <option value="adj" ${this.selectedPos === 'adj' ? 'selected' : ''}>形容詞</option>
+                <option value="adv" ${this.selectedPos === 'adv' ? 'selected' : ''}>副詞</option>
+                <option value="other" ${this.selectedPos === 'other' ? 'selected' : ''}>その他</option>
               </select>
             </div>
 
-            <!-- 状態フィルター -->
-            <div class="sm:col-span-2">
-              <select id="select-status-later" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:outline-hidden focus:border-emerald-500 text-slate-800 dark:text-slate-100 font-bold">
-                ${isActiveMode ? `
-                  <option value="all" ${this.selectedStatus === 'all' ? 'selected' : ''}>習熟度: すべて</option>
-                  <option value="unlearned" ${this.selectedStatus === 'unlearned' ? 'selected' : ''}>未学習 (Lv0)</option>
-                  <option value="learning" ${this.selectedStatus === 'learning' ? 'selected' : ''}>初見 (Lv1-2)</option>
-                  <option value="retaining" ${this.selectedStatus === 'retaining' ? 'selected' : ''}>定着中 (Lv3-5)</option>
-                  <option value="mastered" ${this.selectedStatus === 'mastered' ? 'selected' : ''}>習得済 (Lv6+)</option>
-                ` : `
+            <div class="sm:col-span-3">
+              <select id="select-status-later" class="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:outline-hidden focus:border-emerald-500 text-slate-800 dark:text-slate-100 font-bold">
+                ${isLaterMode ? `
                   <option value="all" ${this.selectedStatus === 'all' ? 'selected' : ''}>分類: すべて</option>
-                  <option value="unlisted" ${this.selectedStatus === 'unlisted' ? 'selected' : ''}>教材未登場のみ</option>
-                  <option value="demoted" ${this.selectedStatus === 'demoted' ? 'selected' : ''}>今覚えるから移動のみ</option>
+                  <option value="unlisted" ${this.selectedStatus === 'unlisted' ? 'selected' : ''}>教材未登場</option>
+                  <option value="demoted" ${this.selectedStatus === 'demoted' ? 'selected' : ''}>退避した単語</option>
+                ` : `
+                  <option value="all" ${this.selectedStatus === 'all' ? 'selected' : ''}>状態: すべて</option>
+                  <option value="overdue" ${this.selectedStatus === 'overdue' ? 'selected' : ''}>⚠️ 復習期限超過</option>
+                  <option value="due" ${this.selectedStatus === 'due' ? 'selected' : ''}>🔔 本日復習予定</option>
+                  <option value="new_added" ${this.selectedStatus === 'new_added' ? 'selected' : ''}>🆕 新規追加 (48h)</option>
+                  <option value="unlearned" ${this.selectedStatus === 'unlearned' ? 'selected' : ''}>未学習 (0/3)</option>
+                  <option value="mastered" ${this.selectedStatus === 'mastered' ? 'selected' : ''}>✅ 習得済み</option>
                 `}
               </select>
             </div>
 
-            <!-- 並び替え -->
             <div class="sm:col-span-2">
-              <select id="select-sort-later" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:outline-hidden focus:border-emerald-500 text-slate-800 dark:text-slate-100 font-bold">
-                <option value="default" ${this.sortOrder === 'default' ? 'selected' : ''}>並び順: 標準</option>
-                <option value="ja_asc" ${this.sortOrder === 'ja_asc' ? 'selected' : ''}>日本語（五十音）</option>
-                <option value="mn_asc" ${this.sortOrder === 'mn_asc' ? 'selected' : ''}>モンゴル語（ABC）</option>
-                <option value="pos" ${this.sortOrder === 'pos' ? 'selected' : ''}>品詞順</option>
-                ${isActiveMode ? `
-                  <option value="srs" ${this.sortOrder === 'srs' ? 'selected' : ''}>習熟度順</option>
-                  <option value="risk" ${this.sortOrder === 'risk' ? 'selected' : ''}>忘却リスク順</option>
-                ` : `
-                  <option value="status" ${this.sortOrder === 'status' ? 'selected' : ''}>追加済み優先</option>
-                `}
+              <select id="select-sort-later" class="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs focus:outline-hidden focus:border-emerald-500 text-slate-800 dark:text-slate-100 font-bold">
+                <option value="default" ${this.sortOrder === 'default' ? 'selected' : ''}>標準順</option>
+                <option value="overdue_first" ${this.sortOrder === 'overdue_first' ? 'selected' : ''}>期限超過・復習優先</option>
+                <option value="added_desc" ${this.sortOrder === 'added_desc' ? 'selected' : ''}>追加日が新しい順</option>
+                <option value="streak_desc" ${this.sortOrder === 'streak_desc' ? 'selected' : ''}>連続正解が多い順</option>
+                <option value="ja_asc" ${this.sortOrder === 'ja_asc' ? 'selected' : ''}>日本語順</option>
+                <option value="mn_asc" ${this.sortOrder === 'mn_asc' ? 'selected' : ''}>モンゴル語順</option>
+                <option value="risk" ${this.sortOrder === 'risk' ? 'selected' : ''}>忘却リスク順</option>
               </select>
             </div>
 
           </div>
 
-          <!-- 件数表示 -->
           <div class="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-100 dark:border-slate-800">
             <span id="label-filtered-count">表示中: 読み込み中...</span>
-            <span class="text-[11px]">※ボタンを1回タップするだけで即座に分類が移動します</span>
+            <span class="text-[11px]">カテゴリー移動しても追加日・学習履歴は引き継がれます</span>
           </div>
         </div>
 
         <!-- 単語カード一覧コンテナ -->
-        <div id="later-words-list" class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          <!-- 動的レンダリング -->
+        <div id="later-words-list" class="grid grid-cols-1 md:grid-cols-2 gap-3.5"></div>
+
+        <!-- ページネーション -->
+        <div id="later-words-pagination" class="text-center pt-2 hidden">
+          <button type="button" id="btn-show-more-words" class="px-6 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold rounded-xl text-xs transition cursor-pointer">
+            さらに表示する ↓
+          </button>
         </div>
 
       </div>
     `;
 
-    // イベントバインド
-    const tabActiveBtn = container.querySelector('#tab-mode-active');
-    if (tabActiveBtn) {
-      tabActiveBtn.addEventListener('click', () => {
-        this.currentMode = 'active';
-        this.selectedStatus = 'all';
-        this.render(container, onNavigate);
-      });
-    }
+    // タブ切替
+    container.querySelector('#tab-mode-urgent')?.addEventListener('click', () => {
+      this.currentMode = 'urgent';
+      this.selectedStatus = 'all';
+      this.selectedWordIds.clear();
+      this.displayLimit = 80;
+      this.render(container, onNavigate);
+    });
 
-    const tabLaterBtn = container.querySelector('#tab-mode-later');
-    if (tabLaterBtn) {
-      tabLaterBtn.addEventListener('click', () => {
-        this.currentMode = 'later';
-        this.selectedStatus = 'all';
-        this.render(container, onNavigate);
-      });
-    }
+    container.querySelector('#tab-mode-active')?.addEventListener('click', () => {
+      this.currentMode = 'active';
+      this.selectedStatus = 'all';
+      this.selectedWordIds.clear();
+      this.displayLimit = 80;
+      this.render(container, onNavigate);
+    });
 
-    const backBtn = container.querySelector('#btn-back-home');
-    if (backBtn && onNavigate) {
-      backBtn.addEventListener('click', () => onNavigate('home'));
-    }
+    container.querySelector('#tab-mode-later')?.addEventListener('click', () => {
+      this.currentMode = 'later';
+      this.selectedStatus = 'all';
+      this.selectedWordIds.clear();
+      this.displayLimit = 80;
+      this.render(container, onNavigate);
+    });
 
-    const searchInput = container.querySelector('#input-search-later');
-    if (searchInput) {
-      searchInput.addEventListener('input', (e) => {
-        this.searchTerm = e.target.value;
-        this.renderList(container);
-      });
-    }
+    container.querySelector('#btn-back-home')?.addEventListener('click', () => {
+      if (onNavigate) onNavigate('home');
+    });
 
-    const posSelect = container.querySelector('#select-pos-later');
-    if (posSelect) {
-      posSelect.addEventListener('change', (e) => {
-        this.selectedPos = e.target.value;
-        this.renderList(container);
-      });
-    }
+    container.querySelector('#btn-test-urgent-now')?.addEventListener('click', () => {
+      if (onNavigate) onNavigate('word_test', { filter: 'urgent', autoStart: true, count: 'all' });
+    });
 
-    const statusSelect = container.querySelector('#select-status-later');
-    if (statusSelect) {
-      statusSelect.addEventListener('change', (e) => {
-        this.selectedStatus = e.target.value;
-        this.renderList(container);
-      });
-    }
+    // 検索・フィルター
+    container.querySelector('#input-search-later')?.addEventListener('input', (e) => {
+      this.searchTerm = e.target.value;
+      this.displayLimit = 80;
+      this.renderList(container);
+    });
 
-    const sortSelect = container.querySelector('#select-sort-later');
-    if (sortSelect) {
-      sortSelect.addEventListener('change', (e) => {
-        this.sortOrder = e.target.value;
-        this.renderList(container);
-      });
-    }
+    container.querySelector('#select-pos-later')?.addEventListener('change', (e) => {
+      this.selectedPos = e.target.value;
+      this.displayLimit = 80;
+      this.renderList(container);
+    });
+
+    container.querySelector('#select-status-later')?.addEventListener('change', (e) => {
+      this.selectedStatus = e.target.value;
+      this.displayLimit = 80;
+      this.renderList(container);
+    });
+
+    container.querySelector('#select-sort-later')?.addEventListener('change', (e) => {
+      this.sortOrder = e.target.value;
+      this.renderList(container);
+    });
+
+    container.querySelector('#btn-dismiss-notice')?.addEventListener('click', () => {
+      this.lastAddedNotice = '';
+      const box = container.querySelector('#bulk-add-feedback');
+      if (box) box.classList.add('hidden');
+    });
+
+    // 4つの追加方法イベント
+    container.querySelector('#btn-add-all-filtered')?.addEventListener('click', () => {
+      const filtered = this.getFilteredWords();
+      if (filtered.length === 0) {
+        this.showToast('追加できる単語がありません。');
+        return;
+      }
+      if (filtered.length > 50 && !confirm(`現在表示条件に一致する ${filtered.length}語 をすべて「⚡ すぐ覚える」に追加しますか？`)) {
+        return;
+      }
+      const res = StorageService.addWordsToUrgent(filtered.map(w => w.id));
+      this.handleBulkAddResult(container, res, 'すべての表示対象単語');
+    });
+
+    container.querySelector('#btn-add-random-30')?.addEventListener('click', () => {
+      const filtered = this.getFilteredWords();
+      if (filtered.length === 0) {
+        this.showToast('追加可能な単語がありません（すでに追加済みか、一致する単語がありません）。');
+        return;
+      }
+      // ランダムに最大30個抽出（重複なし）
+      const pool = [...filtered];
+      for (let i = pool.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [pool[i], pool[j]] = [pool[j], pool[i]];
+      }
+      const picked = pool.slice(0, Math.min(30, pool.length));
+      const res = StorageService.addWordsToUrgent(picked.map(w => w.id));
+      this.handleBulkAddResult(container, res, `ランダム ${picked.length}個`);
+    });
+
+    container.querySelector('#btn-add-selected-words')?.addEventListener('click', () => {
+      const ids = Array.from(this.selectedWordIds);
+      if (ids.length === 0) return;
+      const res = StorageService.addWordsToUrgent(ids);
+      this.selectedWordIds.clear();
+      this.handleBulkAddResult(container, res, '選択した単語');
+    });
+
+    container.querySelector('#btn-select-all-visible')?.addEventListener('click', () => {
+      const filtered = this.getFilteredWords();
+      filtered.forEach(w => this.selectedWordIds.add(w.id));
+      this.updateSelectionUI(container);
+      this.renderList(container);
+    });
+
+    container.querySelector('#btn-deselect-all')?.addEventListener('click', () => {
+      this.selectedWordIds.clear();
+      this.updateSelectionUI(container);
+      this.renderList(container);
+    });
+
+    container.querySelector('#btn-show-more-words')?.addEventListener('click', () => {
+      this.displayLimit += 100;
+      this.renderList(container);
+    });
 
     this.renderList(container);
   }
 
-  static renderList(container) {
-    const listContainer = container.querySelector('#later-words-list');
-    const countLabel = container.querySelector('#label-filtered-count');
-    if (!listContainer) return;
+  static handleBulkAddResult(container, res, label) {
+    if (typeof SoundEffects !== 'undefined' && SoundEffects.playSuccess && res.addedCount > 0) {
+      try { SoundEffects.playSuccess(); } catch (_) {}
+    }
+    const msg = res.addedCount > 0
+      ? `✅ ${res.addedCount}語を「⚡ すぐ覚える」に追加しました！（追加日時を記録${res.skippedCount > 0 ? ` / 重複 ${res.skippedCount}語スキップ` : ''}）`
+      : `ℹ️ 追加対象はすべて登録済みのため追加されませんでした（重複スキップ: ${res.skippedCount}語）`;
+    this.lastAddedNotice = msg;
+    const box = container.querySelector('#bulk-add-feedback');
+    const txt = container.querySelector('#bulk-add-feedback-text');
+    if (box && txt) {
+      txt.textContent = msg;
+      box.classList.remove('hidden');
+    }
+    this.showToast(msg);
+    this.updateSelectionUI(container);
+    this.updateHeaderStats(container);
+    this.renderList(container);
+  }
 
-    const isActiveMode = (this.currentMode === 'active');
+  static updateSelectionUI(container) {
+    const cnt = this.selectedWordIds.size;
+    const lbl = container.querySelector('#label-selected-count');
+    if (lbl) lbl.textContent = String(cnt);
+    const btnCnt = container.querySelector('#btn-selected-count');
+    if (btnCnt) btnCnt.textContent = String(cnt);
+    const addSelBtn = container.querySelector('#btn-add-selected-words');
+    if (addSelBtn) {
+      if (cnt > 0) {
+        addSelBtn.disabled = false;
+        addSelBtn.className = 'py-2.5 px-3 bg-amber-600 hover:bg-amber-700 text-white shadow-xs font-black rounded-xl text-xs transition active:scale-98 flex items-center justify-center gap-1.5 cursor-pointer';
+      } else {
+        addSelBtn.disabled = true;
+        addSelBtn.className = 'py-2.5 px-3 bg-slate-200 text-slate-500 cursor-not-allowed font-black rounded-xl text-xs transition active:scale-98 flex items-center justify-center gap-1.5';
+      }
+    }
+  }
+
+  static getFilteredWords() {
     let words = [];
-
-    if (isActiveMode) {
-      words = StorageService.getActiveWords ? StorageService.getActiveWords() : StorageService.getVocabulary();
+    if (this.currentMode === 'urgent') {
+      words = StorageService.getUrgentWords ? StorageService.getUrgentWords() : [];
+    } else if (this.currentMode === 'active') {
+      words = StorageService.getNowWords ? StorageService.getNowWords() : StorageService.getVocabulary();
     } else {
-      // あとで覚える単語は「今覚える単語」に追加されたらこの一覧からは即座に消去（完全分離）
       words = StorageService.getLaterWords ? StorageService.getLaterWords() : [];
     }
 
-    // 1. 検索フィルター
     if (this.searchTerm && this.searchTerm.trim()) {
       const q = this.searchTerm.trim().toLowerCase();
-      words = words.filter(w => 
+      words = words.filter(w =>
         (w.mongolian && w.mongolian.toLowerCase().includes(q)) ||
         (w.japanese && w.japanese.toLowerCase().includes(q)) ||
         (w.dictForm && w.dictForm.toLowerCase().includes(q)) ||
@@ -189385,7 +190161,6 @@ class LaterWordsComponent {
       );
     }
 
-    // 2. 品詞フィルター
     if (this.selectedPos !== 'all') {
       words = words.filter(w => {
         const p = w.pos || '';
@@ -189398,178 +190173,248 @@ class LaterWordsComponent {
       });
     }
 
-    // 3. 状態フィルター
     if (this.selectedStatus !== 'all') {
-      if (isActiveMode) {
-        if (this.selectedStatus === 'unlearned') words = words.filter(w => (w.srsLevel || 0) === 0);
-        else if (this.selectedStatus === 'learning') words = words.filter(w => (w.srsLevel || 0) >= 1 && (w.srsLevel || 0) <= 2);
-        else if (this.selectedStatus === 'retaining') words = words.filter(w => (w.srsLevel || 0) >= 3 && (w.srsLevel || 0) <= 5);
-        else if (this.selectedStatus === 'mastered') words = words.filter(w => (w.srsLevel || 0) >= 6);
-      } else {
+      if (this.currentMode === 'later') {
         if (this.selectedStatus === 'demoted') words = words.filter(w => w.isDemotedToLater);
         else if (this.selectedStatus === 'unlisted') words = words.filter(w => !w.isDemotedToLater && w.textbookStatus === 'later');
-        else if (this.selectedStatus === 'unadded') words = words.filter(w => !w.isActiveLearning);
+      } else {
+        if (this.selectedStatus === 'overdue') words = words.filter(w => w.isOverdue);
+        else if (this.selectedStatus === 'due') words = words.filter(w => w.isDue);
+        else if (this.selectedStatus === 'new_added') words = words.filter(w => w.isNewlyAdded);
+        else if (this.selectedStatus === 'unlearned') words = words.filter(w => (w.consecutiveCorrect || 0) === 0 && (w.srsLevel || 0) === 0);
+        else if (this.selectedStatus === 'mastered') words = words.filter(w => w.isMastered || w.srsLevel >= 3);
       }
     }
 
-    // 4. 並び替え
-    if (this.sortOrder === 'ja_asc') {
+    if (this.sortOrder === 'overdue_first') {
+      words.sort((a, b) => (b.isOverdue ? 2 : (b.isDue ? 1 : 0)) - (a.isOverdue ? 2 : (a.isDue ? 1 : 0)));
+    } else if (this.sortOrder === 'added_desc') {
+      words.sort((a, b) => new Date(b.addedAt || 0).getTime() - new Date(a.addedAt || 0).getTime());
+    } else if (this.sortOrder === 'streak_desc') {
+      words.sort((a, b) => (b.consecutiveCorrect || 0) - (a.consecutiveCorrect || 0));
+    } else if (this.sortOrder === 'ja_asc') {
       words.sort((a, b) => (a.japanese || '').localeCompare(b.japanese || '', 'ja'));
     } else if (this.sortOrder === 'mn_asc') {
       words.sort((a, b) => (a.mongolian || '').localeCompare(b.mongolian || ''));
-    } else if (this.sortOrder === 'pos') {
-      words.sort((a, b) => (a.pos || '').localeCompare(b.pos || ''));
-    } else if (this.sortOrder === 'status') {
-      words.sort((a, b) => (b.isAddedToLearning ? 1 : 0) - (a.isAddedToLearning ? 1 : 0));
-    } else if (this.sortOrder === 'srs') {
-      words.sort((a, b) => (b.srsLevel || 0) - (a.srsLevel || 0));
     } else if (this.sortOrder === 'risk') {
       words.sort((a, b) => (b.forgettingRisk || 0) - (a.forgettingRisk || 0));
     }
 
+    return words;
+  }
+
+  static renderList(container) {
+    const listContainer = container.querySelector('#later-words-list');
+    const countLabel = container.querySelector('#label-filtered-count');
+    const pagBox = container.querySelector('#later-words-pagination');
+    if (!listContainer) return;
+
+    const isUrgentMode = (this.currentMode === 'urgent');
+    const isActiveMode = (this.currentMode === 'active');
+    const isLaterMode = (!isUrgentMode && !isActiveMode);
+
+    const words = this.getFilteredWords();
+    const totalInTab = isUrgentMode
+      ? (StorageService.getUrgentWords ? StorageService.getUrgentWords().length : 0)
+      : (isActiveMode
+          ? (StorageService.getNowWords ? StorageService.getNowWords().length : 0)
+          : (StorageService.getLaterWords ? StorageService.getLaterWords().length : 0));
+
+    const visibleWords = words.slice(0, this.displayLimit);
+
     if (countLabel) {
-      const totalTarget = isActiveMode 
-        ? (StorageService.getActiveWords ? StorageService.getActiveWords().length : 0) 
-        : (StorageService.getLaterWords ? StorageService.getLaterWords().length : 0);
-      countLabel.textContent = `表示中: ${words.length}件 / 全${totalTarget}件`;
+      countLabel.textContent = `表示中: ${visibleWords.length}件 / 条件一致: ${words.length}件（タブ総数: ${totalInTab}件）`;
+    }
+
+    if (pagBox) {
+      if (words.length > this.displayLimit) {
+        pagBox.classList.remove('hidden');
+        const btnMore = pagBox.querySelector('#btn-show-more-words');
+        if (btnMore) btnMore.textContent = `さらに表示する（残り ${words.length - this.displayLimit}件） ↓`;
+      } else {
+        pagBox.classList.add('hidden');
+      }
     }
 
     if (words.length === 0) {
       listContainer.className = 'col-span-full py-12 text-center text-slate-400 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800';
       listContainer.innerHTML = `
-        <div class="text-4xl mb-2">🔍</div>
-        <p class="font-bold text-sm text-slate-600 dark:text-slate-300">条件に一致する単語が見つかりませんでした</p>
-        <p class="text-xs text-slate-400 mt-1">検索キーワードやフィルターを変更してください</p>
+        <div class="text-4xl mb-2">${isUrgentMode ? '🎉' : '🔍'}</div>
+        <p class="font-bold text-sm text-slate-600 dark:text-slate-300">
+          ${isUrgentMode ? '現在「すぐ覚える」に学習待ちの単語はありません' : '条件に一致する単語が見つかりませんでした'}
+        </p>
+        <p class="text-xs text-slate-400 mt-1">
+          ${isUrgentMode ? '「あとで覚える」や教材管理から新しい単語を追加すると、ここに自動登録されます。' : '検索キーワードやフィルターを変更してください'}
+        </p>
       `;
       return;
     }
 
+    const todayStr = SrsService.getTodayString();
+
     listContainer.className = 'grid grid-cols-1 md:grid-cols-2 gap-3.5';
-    listContainer.innerHTML = words.map(w => {
+    listContainer.innerHTML = visibleWords.map(w => {
       const isVerb = Boolean(w.isVerb || (w.pos && w.pos.includes('動詞')));
-      const isAdded = Boolean(w.isAddedToLearning);
-      const isDemoted = Boolean(w.isDemotedToLater);
       const srsLevel = w.srsLevel || 0;
+      const streak = w.consecutiveCorrect || 0;
+      const streakCapped = Math.min(3, streak);
+      const isSelected = this.selectedWordIds.has(w.id);
+
+      const catBadge = w.learningTarget === 'urgent'
+        ? '<span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-amber-100 text-amber-900 border border-amber-300">⚡ すぐ覚える</span>'
+        : (w.learningTarget === 'later'
+            ? '<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-300">⏳ あとで覚える</span>'
+            : '<span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-emerald-100 text-emerald-900 border border-emerald-300">📚 覚える</span>');
+
+      const masteryStatusBadge = w.isMastered
+        ? '<span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-purple-100 text-purple-800 border border-purple-200">✅ 習得済み</span>'
+        : (w.learningTarget === 'urgent'
+            ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-orange-100 text-orange-800 border border-orange-200">🔥 習得中 ${streakCapped}/3</span>`
+            : `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-600">Lv.${srsLevel} ${w.masteryLabel || '未学習'}</span>`);
+
+      const dueBadge = (w.learningTarget !== 'later' && w.isOverdue)
+        ? '<span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-rose-100 text-rose-800 border border-rose-300">⚠️ 期限超過</span>'
+        : ((w.learningTarget !== 'later' && w.nextReviewDate === todayStr)
+            ? '<span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-sky-100 text-sky-800 border border-sky-300">🔔 今日復習</span>'
+            : '');
+
+      const newBadge = w.isNewlyAdded
+        ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-black bg-pink-100 text-pink-800 border border-pink-200">🆕 NEW</span>'
+        : '';
+
+      const addedDateStr = w.addedAt ? SrsService.formatShortDate(w.addedAt) : '—';
+      const lastLearnedStr = w.lastLearnedAt ? SrsService.formatShortDate(w.lastLearnedAt) : '未学習';
+      const nextReviewStr = w.nextReviewDate ? SrsService.formatShortDate(w.nextReviewDate) : '—';
 
       return `
-        <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 border transition-all ${
-          isActiveMode
-            ? 'border-slate-200 dark:border-slate-800 hover:border-emerald-300 shadow-2xs'
-            : (isAdded 
-                ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50/20 dark:bg-emerald-950/20 shadow-xs' 
-                : 'border-slate-200 dark:border-slate-800 hover:border-amber-300 shadow-2xs')
+        <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 border-2 transition-all ${
+          isLaterMode && isSelected
+            ? 'border-amber-500 bg-amber-50/40 dark:bg-amber-950/20 shadow-md'
+            : (w.isOverdue && !isLaterMode
+                ? 'border-rose-200 hover:border-rose-300 shadow-2xs'
+                : 'border-slate-200 dark:border-slate-800 hover:border-emerald-300 shadow-2xs')
         } flex flex-col justify-between space-y-3">
           
           <div class="space-y-2">
-            <!-- 単語ヘッダー: モンゴル語 ＆ 発音ボタン ＆ バッジ群 -->
+            <!-- 上段: チェックボックス(あとで覚える) + モンゴル語 + 音声 + カテゴリー/習得バッジ -->
             <div class="flex items-start justify-between gap-2">
-              <div class="flex items-center gap-2">
-                <span class="cyrillic-text font-black text-lg sm:text-xl text-slate-900 dark:text-white leading-tight">
+              <div class="flex items-center gap-2 min-w-0">
+                ${isLaterMode ? `
+                  <label class="inline-flex items-center cursor-pointer shrink-0 p-1 -ml-1 rounded-lg hover:bg-amber-100/70">
+                    <input type="checkbox" class="chk-word-select w-4 h-4 accent-amber-600 rounded cursor-pointer" data-id="${w.id}" ${isSelected ? 'checked' : ''}>
+                  </label>
+                ` : ''}
+                <span class="cyrillic-text font-black text-lg text-slate-900 dark:text-white leading-tight truncate">
                   ${w.mongolian}
                 </span>
-                <button type="button" class="btn-play-audio text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 p-1 rounded-lg transition-colors cursor-pointer text-base" data-word="${w.mongolian}" title="音声を聴く">
+                <button type="button" class="btn-play-audio text-slate-400 hover:text-emerald-600 p-1 rounded-lg transition-colors cursor-pointer text-base shrink-0" data-word="${w.mongolian}" title="音声を聴く">
                   🔊
                 </button>
               </div>
 
-              <div class="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
-                <span class="px-2 py-0.5 rounded-md text-[11px] font-bold ${
-                  isVerb ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200' :
-                  (w.pos && w.pos.includes('形容詞')) ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200' :
-                  'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                }">
-                  ${w.pos || '単語'}
-                </span>
-
-                ${isActiveMode ? `
-                  <span class="px-2 py-0.5 rounded-md text-[10px] font-black ${
-                    srsLevel >= 6 ? 'bg-purple-100 text-purple-800 border border-purple-200' :
-                    srsLevel >= 3 ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' :
-                    srsLevel >= 1 ? 'bg-amber-100 text-amber-800 border border-amber-200' :
-                    'bg-slate-100 text-slate-600'
-                  }">
-                    Lv.${srsLevel} ${w.masteryLabel || '未学習'}
-                  </span>
-                ` : (isAdded ? `
-                  <span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700 flex items-center gap-1">
-                    <span>✓</span><span>出題中</span>
-                  </span>
-                ` : '')}
+              <div class="flex flex-wrap items-center justify-end gap-1 shrink-0">
+                ${newBadge}
+                ${dueBadge}
+                ${catBadge}
+                ${masteryStatusBadge}
               </div>
             </div>
 
-            <!-- 日本語訳 -->
-            <div class="text-sm font-black text-slate-800 dark:text-slate-100">
-              ${w.japanese}
-            </div>
-
-            <!-- 動詞情報（語幹と辞書形） -->
-            ${isVerb ? `
-              <div class="bg-indigo-50/70 dark:bg-indigo-950/40 rounded-xl p-2.5 border border-indigo-100 dark:border-indigo-900/50 text-xs space-y-1">
-                <div class="font-bold text-indigo-900 dark:text-indigo-200 flex items-center gap-1 text-[11px]">
-                  <span>⚡</span><span>動詞情報:</span>
-                </div>
-                <div class="grid grid-cols-2 gap-2 text-[11px]">
-                  <div>
-                    <span class="text-slate-400">語幹:</span>
-                    <strong class="cyrillic-text font-black text-indigo-950 dark:text-indigo-100 ml-1">${w.stem || '-'}</strong>
-                  </div>
-                  <div>
-                    <span class="text-slate-400">辞書形:</span>
-                    <strong class="cyrillic-text font-black text-indigo-950 dark:text-indigo-100 ml-1">${w.dictForm || w.mongolian}</strong>
-                  </div>
-                </div>
+            <!-- 日本語訳 ＆ 品詞 -->
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-sm font-black text-slate-800 dark:text-slate-100">
+                ${w.japanese}
               </div>
-            ` : ''}
-
-            <!-- 例文（あれば表示） -->
-            ${w.exampleMn ? `
-              <div class="bg-slate-50 dark:bg-slate-800/60 rounded-xl p-2 text-xs space-y-0.5 border border-slate-100 dark:border-slate-800">
-                <div class="cyrillic-text text-slate-700 dark:text-slate-300 font-semibold text-[11px]">${w.exampleMn}</div>
-                <div class="text-slate-500 dark:text-slate-400 text-[10px]">${w.exampleJa || ''}</div>
-              </div>
-            ` : ''}
-
-            <!-- 未掲載理由（あとで覚える単語の場合） -->
-            ${!isActiveMode ? `
-              <div class="text-[11px] text-slate-500 dark:text-slate-400 bg-amber-50/60 dark:bg-amber-950/30 p-2 rounded-xl border border-amber-100 dark:border-amber-900/40">
-                <span class="text-slate-400 font-bold">未掲載理由:</span>
-                <span class="text-amber-800 dark:text-amber-300 font-medium ml-1">${w.laterReason || '全教材：未登場（一時保管）'}</span>
-              </div>
-            ` : ''}
-
-            <!-- 登場教材・確認状況 -->
-            <div class="bg-slate-50/80 dark:bg-slate-800/40 rounded-xl p-2 border border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px]">
-              <span class="text-slate-400">確認状況:</span>
-              <span class="font-bold ${w.textbookStatus === 'textbook' ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}">
-                ${w.textbookStatus === 'textbook' ? '📖 教科書・学習ノート・Eラーニング登場' : '⏳ 教材未掲載（一時保管）'}
+              <span class="px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${
+                isVerb ? 'bg-indigo-100 text-indigo-800' : 'bg-slate-100 text-slate-600'
+              }">
+                ${w.pos || '単語'}
               </span>
+            </div>
+
+            <!-- 動詞情報 -->
+            ${isVerb ? `
+              <div class="bg-indigo-50/60 dark:bg-indigo-950/30 rounded-xl px-2.5 py-1.5 border border-indigo-100 text-[11px] flex flex-wrap gap-3">
+                <span><span class="text-slate-400">語幹:</span> <strong class="cyrillic-text text-indigo-950 dark:text-indigo-200">${w.stem || '-'}</strong></span>
+                <span><span class="text-slate-400">辞書形:</span> <strong class="cyrillic-text text-indigo-950 dark:text-indigo-200">${w.dictForm || w.mongolian}</strong></span>
+              </div>
+            ` : ''}
+
+            <!-- 3回連続正解プログレスバー ＆ 学習メトリクス -->
+            <div class="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-2.5 border border-slate-100 dark:border-slate-800 space-y-1.5 text-[11px]">
+              <div class="flex items-center justify-between">
+                <span class="font-bold text-slate-600 dark:text-slate-300">連続正解（3回で習得）: <strong class="text-slate-900 dark:text-white">${streak}/3</strong></span>
+                <div class="flex items-center gap-1">
+                  ${[0, 1, 2].map(i => `
+                    <span class="w-4 h-1.5 rounded-full ${i < streakCapped ? 'bg-emerald-500' : 'bg-slate-200 dark:bg-slate-700'}"></span>
+                  `).join('')}
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px] pt-1 border-t border-slate-200/60 dark:border-slate-700 text-slate-600 dark:text-slate-400">
+                <div>正解/誤答: <strong class="text-emerald-700">${w.correctCount || 0}</strong> / <strong class="text-rose-600">${w.wrongCount || 0}</strong></div>
+                <div>追加日: <strong class="text-slate-800 dark:text-slate-200">${addedDateStr}</strong></div>
+                <div>最終学習: <strong class="text-slate-800 dark:text-slate-200">${lastLearnedStr}</strong></div>
+                <div>次回復習: <strong class="${w.isOverdue ? 'text-rose-600 font-black' : 'text-slate-800 dark:text-slate-200'}">${nextReviewStr}</strong></div>
+              </div>
             </div>
           </div>
 
           <!-- アクションボタンエリア -->
-          <div class="pt-2 border-t border-slate-100 dark:border-slate-800">
-            ${isActiveMode ? `
-              <!-- 今覚える単語 → 後で覚える単語へワンタップ移動 -->
-              <button type="button" class="btn-move-to-later w-full py-2.5 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:hover:bg-amber-900/70 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 font-black text-xs transition-all flex items-center justify-center gap-1.5 shadow-2xs active:scale-98 cursor-pointer" data-id="${w.id}">
-                <span>⏳</span>
-                <span>後で覚える単語に移動</span>
+          <div class="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap gap-1.5">
+            ${isLaterMode ? `
+              <!-- ④ ひとつだけ選択してすぐ覚えるに追加 -->
+              <button type="button" class="btn-add-one-urgent flex-1 py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-black text-xs transition-all flex items-center justify-center gap-1.5 shadow-xs active:scale-98 cursor-pointer" data-id="${w.id}">
+                <span>⚡</span>
+                <span>＋ すぐ覚えるに追加</span>
+              </button>
+            ` : (isUrgentMode ? `
+              <button type="button" class="btn-move-target flex-1 py-2 px-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 font-bold text-[11px] transition cursor-pointer" data-id="${w.id}" data-target="now">
+                📚 「覚える」へ移動
+              </button>
+              <button type="button" class="btn-move-target py-2 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px] transition cursor-pointer" data-id="${w.id}" data-target="later">
+                ⏳ あとで
               </button>
             ` : `
-              <!-- 覚える単語に追加（押すと今覚える単語へ移動し、この一覧からは即座に消去） -->
-              <button type="button" class="btn-toggle-add w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs transition-all flex items-center justify-center gap-1.5 shadow-sm active:scale-98 cursor-pointer" data-id="${w.id}" data-action="add">
-                <span>＋</span>
-                <span>覚える単語に追加</span>
+              <button type="button" class="btn-move-target flex-1 py-2 px-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 font-bold text-[11px] transition cursor-pointer" data-id="${w.id}" data-target="urgent">
+                ⚡ 「すぐ覚える」で特訓
               </button>
-              <!-- 追加済み（ゲーム出題中）の場合は「今覚える単語」へ即座に移動します。移動後は「今覚える単語」からいつでも✕ 削除・後で覚えるへ戻せます -->
-            `}
+              <button type="button" class="btn-move-target py-2 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px] transition cursor-pointer" data-id="${w.id}" data-target="later">
+                ⏳ あとで覚える
+              </button>
+            `)}
           </div>
 
         </div>
       `;
     }).join('');
 
-    // 音声再生ボタンのイベント
+    // チェックボックス個別選択（③）
+    listContainer.querySelectorAll('.chk-word-select').forEach(chk => {
+      chk.addEventListener('change', (e) => {
+        const id = chk.dataset.id;
+        if (!id) return;
+        if (chk.checked) {
+          this.selectedWordIds.add(id);
+        } else {
+          this.selectedWordIds.delete(id);
+        }
+        this.updateSelectionUI(container);
+        // 枠の色を即時更新
+        const card = chk.closest('.rounded-2xl');
+        if (card) {
+          if (chk.checked) {
+            card.classList.add('border-amber-500', 'bg-amber-50/40', 'shadow-md');
+            card.classList.remove('border-slate-200');
+          } else {
+            card.classList.remove('border-amber-500', 'bg-amber-50/40', 'shadow-md');
+            card.classList.add('border-slate-200');
+          }
+        }
+      });
+    });
+
+    // 音声再生ボタン
     listContainer.querySelectorAll('.btn-play-audio').forEach(btn => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -189580,46 +190425,48 @@ class LaterWordsComponent {
       });
     });
 
-    // 「後で覚える単語に移動」ボタンのイベント
-    listContainer.querySelectorAll('.btn-move-to-later').forEach(btn => {
+    // ④ ひとつだけ追加ボタン（追加後も一覧画面に留まり続けて操作可能）
+    listContainer.querySelectorAll('.btn-add-one-urgent').forEach(btn => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         const wordId = btn.dataset.id;
-        const targetWord = words.find(w => w.id === wordId) || StorageService.getAllVocabulary().find(w => w.id === wordId);
-
-        StorageService.moveWordToLater(wordId);
-        if (typeof SoundEffects !== 'undefined' && SoundEffects.playClick) {
-          SoundEffects.playClick();
+        const targetWord = visibleWords.find(w => w.id === wordId);
+        const res = StorageService.addWordsToUrgent([wordId]);
+        this.selectedWordIds.delete(wordId);
+        if (typeof SoundEffects !== 'undefined' && SoundEffects.playSuccess) {
+          try { SoundEffects.playSuccess(); } catch (_) {}
         }
-        this.showToast(`「${targetWord ? targetWord.mongolian : '単語'}」を後で覚える単語に移動しました（全ゲーム・出題から除外）`);
-
+        const msg = res.addedCount > 0
+          ? `✅ 「${targetWord ? targetWord.mongolian : '単語'}」を「⚡ すぐ覚える」に追加しました（${res.addedCount}語 / 3回連続正解で覚えるへ移動）`
+          : `ℹ️ すでに追加済みの単語です`;
+        this.lastAddedNotice = msg;
+        const box = container.querySelector('#bulk-add-feedback');
+        const txt = container.querySelector('#bulk-add-feedback-text');
+        if (box && txt) {
+          txt.textContent = msg;
+          box.classList.remove('hidden');
+        }
+        this.showToast(msg);
+        this.updateSelectionUI(container);
         this.updateHeaderStats(container);
         this.renderList(container);
       });
     });
 
-    // 「覚える単語に追加」/「削除」ボタンのイベント
-    listContainer.querySelectorAll('.btn-toggle-add').forEach(btn => {
+    // カテゴリー移動ボタン（履歴・addedAtを維持したまま移動）
+    listContainer.querySelectorAll('.btn-move-target').forEach(btn => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         const wordId = btn.dataset.id;
-        const action = btn.dataset.action;
-        const targetWord = words.find(w => w.id === wordId) || StorageService.getAllVocabulary().find(w => w.id === wordId);
+        const newTarget = btn.dataset.target;
+        const targetWord = visibleWords.find(w => w.id === wordId);
 
-        if (action === 'add') {
-          StorageService.moveWordToActive(wordId);
-          if (typeof SoundEffects !== 'undefined' && SoundEffects.playSuccess) {
-            SoundEffects.playSuccess();
-          }
-          this.showToast(`「${targetWord ? targetWord.mongolian : '単語'}」を覚える単語に追加しました！全ゲーム・テストに出題されます。`);
-        } else {
-          StorageService.moveWordToLater(wordId);
-          if (typeof SoundEffects !== 'undefined' && SoundEffects.playClick) {
-            SoundEffects.playClick();
-          }
-          this.showToast(`「${targetWord ? targetWord.mongolian : '単語'}」を出題対象から外し、「あとで覚える単語」に戻しました。`);
+        StorageService.setWordLearningTarget(wordId, newTarget, { preserveHistory: true });
+        if (typeof SoundEffects !== 'undefined' && SoundEffects.playClick) {
+          try { SoundEffects.playClick(); } catch (_) {}
         }
-
+        const label = newTarget === 'urgent' ? '⚡ すぐ覚える' : (newTarget === 'later' ? '⏳ あとで覚える' : '📚 覚える');
+        this.showToast(`「${targetWord ? targetWord.mongolian : '単語'}」を「${label}」へ移動しました（学習履歴は維持）`);
         this.updateHeaderStats(container);
         this.renderList(container);
       });
@@ -189627,28 +190474,31 @@ class LaterWordsComponent {
   }
 
   static updateHeaderStats(container) {
-    const activeWords = StorageService.getActiveWords ? StorageService.getActiveWords() : StorageService.getVocabulary();
+    const urgentWords = StorageService.getUrgentWords ? StorageService.getUrgentWords() : [];
+    const nowWords = StorageService.getNowWords ? StorageService.getNowWords() : [];
     const laterWords = StorageService.getLaterWords ? StorageService.getLaterWords() : [];
-    const promotedWords = StorageService.getPromotedLaterWords ? StorageService.getPromotedLaterWords() : [];
 
-    const activeCount = activeWords.length;
-    const laterCount = laterWords.length;
-    const promotedCount = promotedWords.length;
+    const uCnt = urgentWords.length;
+    const nCnt = nowWords.length;
+    const lCnt = laterWords.length;
 
-    const statFormal = container.querySelector('#stat-formal-count');
-    if (statFormal) statFormal.innerHTML = `${activeCount}<span class="text-xs font-normal ml-0.5">語</span>`;
+    const elU = container.querySelector('#stat-urgent-count');
+    if (elU) elU.innerHTML = `${uCnt}<span class="text-xs font-normal ml-0.5 text-white">語</span>`;
 
-    const statUnadded = container.querySelector('#stat-unadded-count');
-    if (statUnadded) statUnadded.innerHTML = `${laterCount}<span class="text-xs font-normal ml-0.5">語</span>`;
+    const elN = container.querySelector('#stat-now-count');
+    if (elN) elN.innerHTML = `${nCnt}<span class="text-xs font-normal ml-0.5 text-white">語</span>`;
 
-    const statAdded = container.querySelector('#stat-added-count');
-    if (statAdded) statAdded.innerHTML = `${promotedCount}<span class="text-xs font-normal ml-0.5">語</span>`;
+    const elL = container.querySelector('#stat-later-count');
+    if (elL) elL.innerHTML = `${lCnt}<span class="text-xs font-normal ml-0.5">語</span>`;
 
-    const tabActiveBadge = container.querySelector('#tab-mode-active span:last-child');
-    if (tabActiveBadge) tabActiveBadge.textContent = `${activeCount}語`;
+    const bU = container.querySelector('#badge-count-urgent');
+    if (bU) bU.textContent = `${uCnt}語`;
 
-    const tabLaterBadge = container.querySelector('#tab-mode-later span:last-child');
-    if (tabLaterBadge) tabLaterBadge.textContent = `${laterCount}語`;
+    const bN = container.querySelector('#badge-count-now');
+    if (bN) bN.textContent = `${nCnt}語`;
+
+    const bL = container.querySelector('#badge-count-later');
+    if (bL) bL.textContent = `${lCnt}語`;
   }
 
   static showToast(message) {
@@ -189658,15 +190508,16 @@ class LaterWordsComponent {
       toast.id = 'later-words-toast';
       document.body.appendChild(toast);
     }
-    toast.className = 'fixed bottom-20 left-1/2 -translate-x-1/2 z-50 bg-slate-900/95 text-white px-4 py-2.5 rounded-2xl shadow-xl text-xs font-bold border border-slate-700 flex items-center gap-2 animate-fade-in';
+    toast.className = 'fixed bottom-20 left-1/2 -translate-x-1/2 z-50 bg-slate-900/95 text-white px-4 py-2.5 rounded-2xl shadow-xl text-xs font-bold border border-slate-700 flex items-center gap-2 animate-fade-in max-w-[92vw]';
     toast.innerHTML = `<span>🎯</span><span>${message}</span>`;
-    setTimeout(() => {
+    clearTimeout(this._toastTimer);
+    this._toastTimer = setTimeout(() => {
       if (toast && toast.parentElement) {
         toast.style.transition = 'opacity 0.4s ease';
         toast.style.opacity = '0';
         setTimeout(() => toast.remove(), 400);
       }
-    }, 2800);
+    }, 3000);
   }
 }
 
@@ -191548,6 +192399,7 @@ class HomeComponent {
 
     // SRS忘却曲線データ（正式登録単語のみを対象に集計・あとで覚える単語は完全除外）
     const urgentWords = StorageService.getUrgentWords ? StorageService.getUrgentWords() : [];
+    const nowWords = StorageService.getNowWords ? StorageService.getNowWords() : vocabList;
     const dueWords = StorageService.getDueReviewWords();
     const highRiskWords = StorageService.getHighRiskWords();
     const studiedWords = vocabList.filter(v => v.srsLevel > 0);
@@ -191708,13 +192560,13 @@ class HomeComponent {
                   </span>
                 </div>
                 <p class="text-xs text-slate-600 leading-relaxed">
-                  ${urgentWords.length > 0 ? '最優先で覚えたい単語です。他の単語と混ぜずに、この枠だけで集中特訓して確実に記憶定着させます。' : 'すぐ覚える単語は登録されていません。教材管理から最優先単語を登録できます。'}
+                  ${urgentWords.length > 0 ? '新規追加された学習単語です。全テストでも優先出題され、3回連続正解で「📚 覚える」へ自動習得されます。' : 'すぐ覚える単語は0件です。「あとで覚える」や教材管理から追加できます。'}
                 </p>
                 ${urgentWords.length > 0 ? `
                   <div class="flex flex-wrap gap-1 mt-2">
                     ${urgentWords.slice(0, 3).map(w => `
                       <span class="inline-block bg-white/90 border border-amber-300 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold text-amber-900 truncate max-w-[90px]">
-                        ${w.mongolian || ''}
+                        ${w.mongolian || ''} (${Math.min(3, w.consecutiveCorrect || 0)}/3)
                       </span>
                     `).join('')}
                     ${urgentWords.length > 3 ? `<span class="text-[10px] text-amber-700 font-bold self-center">+${urgentWords.length - 3}</span>` : ''}
@@ -191850,36 +192702,47 @@ class HomeComponent {
             </div>
           </div>
 
-          <!-- 主要指標カード（正式登録単語数と「あとで覚える単語」を完全に分離） -->
-          <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5 sm:gap-3 pt-2">
-            <div class="p-3 bg-slate-50 hover:bg-slate-100/80 border border-slate-200 rounded-xl flex flex-col justify-between cursor-pointer transition-all group shadow-2xs" id="home-card-active-words" data-target="active_words" title="タップして「今覚える単語」画面へ">
+          <!-- 主要指標カード（3カテゴリー分離・出題対象・保管庫・正答率） -->
+          <div class="grid grid-cols-2 sm:grid-cols-6 gap-2.5 sm:gap-3 pt-2">
+            <div class="p-3 bg-gradient-to-br from-amber-50 to-orange-50 hover:from-amber-100 hover:to-orange-100 border border-amber-300 rounded-xl flex flex-col justify-between cursor-pointer transition-all group shadow-2xs" id="home-card-urgent-words" data-target="urgent_words" title="タップして「すぐ覚える」単語一覧へ">
               <div>
-                <div class="text-[11px] text-slate-500 font-bold flex items-center justify-between">
-                  <span>正式な登録単語数</span>
-                  <span class="text-[10px] text-slate-400 group-hover:translate-x-0.5 transition-transform">→</span>
+                <div class="text-[11px] text-amber-950 font-bold flex items-center justify-between">
+                  <span>⚡ すぐ覚える</span>
+                  <span class="text-[10px] text-amber-700 group-hover:translate-x-0.5 transition-transform">→</span>
                 </div>
-                <div class="text-base sm:text-lg font-black text-slate-900 mt-0.5">${totalWords} <span class="text-xs font-normal text-slate-400">語</span></div>
+                <div class="text-base sm:text-lg font-black text-amber-700 mt-0.5">${urgentWords.length} <span class="text-xs font-normal text-amber-600">語</span></div>
               </div>
-              <div class="text-[10px] text-emerald-600 font-bold mt-1">✓ 全ゲーム出題対象（タップで一覧）</div>
+              <div class="text-[10px] text-amber-800 font-bold mt-1">🔥 3回連続で「覚える」へ</div>
             </div>
 
-            <div class="p-3 bg-amber-50/80 hover:bg-amber-100/70 border border-amber-200 rounded-xl flex flex-col justify-between cursor-pointer transition-all group shadow-2xs" id="home-card-later-words" data-target="later_words" title="タップして「あとで覚える単語」画面へ">
+            <div class="p-3 bg-emerald-50/70 hover:bg-emerald-100/70 border border-emerald-200 rounded-xl flex flex-col justify-between cursor-pointer transition-all group shadow-2xs" id="home-card-active-words" data-target="active_words" title="タップして「覚える」単語一覧へ">
               <div>
-                <div class="text-[11px] text-amber-900 font-bold flex items-center justify-between">
-                  <span>あとで覚える単語</span>
-                  <span class="text-[10px] text-amber-600 group-hover:translate-x-0.5 transition-transform">→</span>
+                <div class="text-[11px] text-emerald-950 font-bold flex items-center justify-between">
+                  <span>📚 覚える（習得）</span>
+                  <span class="text-[10px] text-emerald-600 group-hover:translate-x-0.5 transition-transform">→</span>
                 </div>
-                <div class="text-base sm:text-lg font-black text-amber-700 mt-0.5">${laterWordsCount} <span class="text-xs font-normal text-amber-600/70">語</span></div>
+                <div class="text-base sm:text-lg font-black text-emerald-800 mt-0.5">${nowWords.length} <span class="text-xs font-normal text-emerald-600">語</span></div>
               </div>
-              <div class="text-[10px] text-amber-800 font-semibold mt-1">⏳ 保管中（出題除外）</div>
+              <div class="text-[10px] text-emerald-700 font-bold mt-1">✓ 長期忘却曲線復習中</div>
+            </div>
+
+            <div class="p-3 bg-slate-50 hover:bg-slate-100/80 border border-slate-200 rounded-xl flex flex-col justify-between cursor-pointer transition-all group shadow-2xs" id="home-card-later-words" data-target="later_words" title="タップして「あとで覚える」画面（一括追加）へ">
+              <div>
+                <div class="text-[11px] text-slate-700 font-bold flex items-center justify-between">
+                  <span>⏳ あとで覚える</span>
+                  <span class="text-[10px] text-slate-500 group-hover:translate-x-0.5 transition-transform">→</span>
+                </div>
+                <div class="text-base sm:text-lg font-black text-slate-800 mt-0.5">${laterWordsCount} <span class="text-xs font-normal text-slate-500">語</span></div>
+              </div>
+              <div class="text-[10px] text-slate-500 font-semibold mt-1">＋ タップで一括追加</div>
             </div>
 
             <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl flex flex-col justify-between">
               <div>
-                <div class="text-[11px] text-slate-500 font-bold">登録文法数</div>
-                <div class="text-base sm:text-lg font-black text-slate-900 mt-0.5">${totalGrammar} <span class="text-xs font-normal text-slate-400">課</span></div>
+                <div class="text-[11px] text-slate-500 font-bold">出題対象合計</div>
+                <div class="text-base sm:text-lg font-black text-slate-900 mt-0.5">${totalWords} <span class="text-xs font-normal text-slate-400">語</span></div>
               </div>
-              <div class="text-[10px] text-slate-400 font-medium mt-1">体系的文法レッスン</div>
+              <div class="text-[10px] text-slate-400 font-medium mt-1">すぐ覚える＋覚える</div>
             </div>
 
             <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl flex flex-col justify-between">
@@ -191890,12 +192753,12 @@ class HomeComponent {
               <div class="text-[10px] text-slate-400 font-medium mt-1">${totalCorrect} / ${totalAnswered} 問正答</div>
             </div>
 
-            <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl flex flex-col justify-between col-span-2 sm:col-span-1">
+            <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl flex flex-col justify-between">
               <div>
                 <div class="text-[11px] text-slate-500 font-bold">学習継続日数</div>
                 <div class="text-base sm:text-lg font-black text-slate-900 mt-0.5">${streakDays} <span class="text-xs font-normal text-slate-400">日連続</span></div>
               </div>
-              <div class="text-[10px] text-orange-500 font-bold mt-1">🔥 継続中</div>
+              <div class="text-[10px] text-orange-500 font-bold mt-1">🔥 ${totalGrammar}課文法収録</div>
             </div>
           </div>
         </div>
@@ -193471,6 +194334,9 @@ class WordGameComponent {
     if (filteredVocab.length < 4) {
       filteredVocab = [...vocabList];
     }
+    if (StorageService.prioritizeWordsForStudy) {
+      filteredVocab = StorageService.prioritizeWordsForStudy(filteredVocab);
+    }
 
     // ジャンル別プール構築
     let pool = [];
@@ -193490,18 +194356,18 @@ class WordGameComponent {
       // 文法問題（文法テスト・格変化・助詞）
       pool = allGrammar.map(g => ({ ...g, _genre: 'grammar' }));
     } else {
-      // ミックス: 日本語訳、モンゴル語訳、イラスト当て、文法の全ジャンル均等混合
-      const jaPool = shuffleArray(filteredVocab).slice(0, 35).map(v => ({ ...v, _genre: 'ja_meaning' }));
-      const mnPool = shuffleArray(filteredVocab).slice(0, 35).map(v => ({ ...v, _genre: 'mn_translation' }));
+      // ミックス: 日本語訳、モンゴル語訳、イラスト当て、文法の全ジャンル均等混合（優先単語を確実に含む）
+      const prioritizedJa = filteredVocab.slice(0, 35).map(v => ({ ...v, _genre: 'ja_meaning' }));
+      const prioritizedMn = filteredVocab.slice(0, 35).map(v => ({ ...v, _genre: 'mn_translation' }));
       const visPool = shuffleArray(illustrationQuizzes).slice(0, 20).map(iq => ({ ...iq, _genre: 'visual' }));
       const grPool = shuffleArray(allGrammar).slice(0, 20).map(g => ({ ...g, _genre: 'grammar' }));
-      pool = [...jaPool, ...mnPool, ...visPool, ...grPool];
+      pool = [...prioritizedJa, ...prioritizedMn, ...visPool, ...grPool];
     }
 
-    // 一度間違えた単語（wrongCount > 0 または hasMistake）を忘却曲線に基づき出題プールで優先頻出化
-    const mistakePool = pool.filter(item => Boolean((item.wrongCount && item.wrongCount > 0) || item.hasMistake));
-    const normalPool = pool.filter(item => !Boolean((item.wrongCount && item.wrongCount > 0) || item.hasMistake));
-    this.state.questionsPool = [...shuffleArray(mistakePool), ...shuffleArray(normalPool)];
+    // 忘却曲線期限切れ・誤答あり・すぐ覚える単語を優先配置しつつランダム出題
+    const priorityPool = pool.filter(item => Boolean(item.isOverdue || item.learningTarget === 'urgent' || (item.wrongCount && item.wrongCount > 0) || item.hasMistake));
+    const normalPool = pool.filter(item => !Boolean(item.isOverdue || item.learningTarget === 'urgent' || (item.wrongCount && item.wrongCount > 0) || item.hasMistake));
+    this.state.questionsPool = [...shuffleArray(priorityPool), ...shuffleArray(normalPool)];
     this.state.currentQuestionIndex = 0;
     this.state.score = 0;
     this.state.combo = 0;
@@ -194791,12 +195657,14 @@ class WordGameComponent {
         choices: this.state.choices ? [...this.state.choices] : null
       });
 
-      // 正解時に該当単語・問題を「覚えた」と判定して間違いリストから消去
+      // 正解時に該当単語・問題を共通SRS忘却曲線＆3連続習得判定へ記録
       try {
         if (genre === 'grammar') {
           StorageService.resolveMistakeByQuestion(q.question, correctDisplay);
         } else {
-          if (q.id) StorageService.recordWordAnswer(q.id, true);
+          if (q.id) {
+            this.state.lastSrsUpdate = StorageService.recordWordAnswer(q.id, true, 'good', { mode: `word_game_${genre}` });
+          }
           StorageService.resolveMistakesForWord(q.id, q);
         }
       } catch (_) {}
@@ -194851,6 +195719,9 @@ class WordGameComponent {
           });
         } else {
           const d = getWordGrammarDetails(q);
+          if (q.id) {
+            this.state.lastSrsUpdate = StorageService.recordWordAnswer(q.id, false, 'again', { mode: `word_game_${genre}` });
+          }
           StorageService.recordMistake({
             wordId: q.id || null,
             question: `【単語ゲーム】${d.dictForm || q.mongolian} の意味`,
@@ -195687,10 +196558,14 @@ class WordTestComponent {
       return;
     }
 
-    // 一度間違えた単語を忘却曲線の高頻度出題として優先配置
-    const mistakeItems = list.filter(v => Boolean((v.wrongCount && v.wrongCount > 0) || v.hasMistake));
-    const normalItems = list.filter(v => !Boolean((v.wrongCount && v.wrongCount > 0) || v.hasMistake));
-    list = [...shuffleArray(mistakeItems), ...shuffleArray(normalItems)];
+    // 忘却曲線期限切れ・誤答あり・すぐ覚える単語を優先しつつランダム統合出題（短時間重複防止）
+    if (StorageService.prioritizeWordsForStudy) {
+      list = StorageService.prioritizeWordsForStudy(list);
+    } else {
+      const mistakeItems = list.filter(v => Boolean((v.wrongCount && v.wrongCount > 0) || v.hasMistake));
+      const normalItems = list.filter(v => !Boolean((v.wrongCount && v.wrongCount > 0) || v.hasMistake));
+      list = [...shuffleArray(mistakeItems), ...shuffleArray(normalItems)];
+    }
 
     const count = this.state.settings.count === 'all' ? list.length : Math.min(this.state.settings.count, list.length);
     GamificationService.resetSessionCombo();
@@ -195711,6 +196586,7 @@ class WordTestComponent {
     this.state.currentIndex = index;
     const q = this.state.questions[index];
     this.state.currentQuestion = q;
+    this.state.currentQuestionSessionKey = `wt_${Date.now()}_${index}_${q ? q.id : 'x'}`;
     this.state.userAnswer = '';
     this.state.selectedChoice = null;
     this.state.hasAnswered = false;
@@ -195876,6 +196752,9 @@ class WordTestComponent {
 
         <!-- 問題カード -->
         <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm text-center relative overflow-hidden">
+          <div class="flex items-center justify-center gap-2 mb-1.5">
+            ${typeof renderWordMasteryBadgeHTML === 'function' ? renderWordMasteryBadgeHTML(q) : ''}
+          </div>
           <div class="text-xs font-bold text-slate-400 mb-1">${questionPrompt}</div>
           
           <!-- メイン問題文 -->
@@ -195964,14 +196843,7 @@ class WordTestComponent {
                 </span>
               </div>
 
-              ${this.state.lastSrsUpdate ? `
-                <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold mb-2 ${
-                  this.state.isCorrect ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'
-                }">
-                  <span>${this.state.isCorrect ? '📈' : '📉'}</span>
-                  <span>習熟度: Lv.${this.state.lastSrsUpdate.srsLevel} (${this.state.isCorrect ? `${this.state.lastSrsUpdate.intervalDays}日後に再復習` : '明日再復習'})</span>
-                </div>
-              ` : ''}
+              ${this.state.lastSrsUpdate ? (typeof renderWordMasteryProgressHTML === 'function' ? renderWordMasteryProgressHTML(this.state.lastSrsUpdate, q, this.state.isCorrect) : '') : ''}
 
               <!-- 6項目完全網羅解説カード（辞書形・語幹・意味・過程の明確化） -->
               ${renderGrammarExplanationHTML({
@@ -196175,6 +197047,7 @@ class WordTestComponent {
   }
 
   static submitAnswer(userAnswer, isCorrect) {
+    if (this.state.hasAnswered) return;
     const q = this.state.currentQuestion;
     const mode = this.state.settings.mode;
     const details = getWordGrammarDetails(q);
@@ -196196,8 +197069,11 @@ class WordTestComponent {
     this.state.userAnswer = userAnswer;
     this.state.isCorrect = isCorrect;
 
-    // SRS忘却曲線進捗の更新（正解・不正解とも記録）
-    const updatedSrs = StorageService.recordWordAnswer(q.id, isCorrect);
+    // SRS忘却曲線進捗の更新（全モード共通・二重送信防止・3連続正解で自動習得移動）
+    const updatedSrs = StorageService.recordWordAnswer(q.id, isCorrect, 'good', {
+      mode: `word_test_${mode}`,
+      answerId: this.state.currentQuestionSessionKey
+    });
     this.state.lastSrsUpdate = updatedSrs;
 
     // 効果音
@@ -196690,10 +197566,14 @@ class JapaneseTestComponent {
       return;
     }
 
-    // 一度間違えた単語を忘却曲線の高頻度出題として優先配置
-    const mistakeItems = list.filter(v => Boolean((v.wrongCount && v.wrongCount > 0) || v.hasMistake));
-    const normalItems = list.filter(v => !Boolean((v.wrongCount && v.wrongCount > 0) || v.hasMistake));
-    list = [...shuffleArray(mistakeItems), ...shuffleArray(normalItems)];
+    // 忘却曲線期限切れ・誤答あり・すぐ覚える単語を優先しつつランダム統合出題（短時間重複防止）
+    if (StorageService.prioritizeWordsForStudy) {
+      list = StorageService.prioritizeWordsForStudy(list);
+    } else {
+      const mistakeItems = list.filter(v => Boolean((v.wrongCount && v.wrongCount > 0) || v.hasMistake));
+      const normalItems = list.filter(v => !Boolean((v.wrongCount && v.wrongCount > 0) || v.hasMistake));
+      list = [...shuffleArray(mistakeItems), ...shuffleArray(normalItems)];
+    }
     GamificationService.resetSessionCombo();
     this.state.sessionScore = 0;
     this.state.sessionXp = 0;
@@ -196714,6 +197594,7 @@ class JapaneseTestComponent {
     this.state.currentIndex = index;
     const q = this.state.questions[index];
     this.state.currentQuestion = q;
+    this.state.currentQuestionSessionKey = `jt_${Date.now()}_${index}_${q ? q.id : 'x'}`;
     this.state.userAnswer = '';
     this.state.hasAnswered = false;
     this.state.isCorrect = false;
@@ -196772,6 +197653,9 @@ class JapaneseTestComponent {
 
         <!-- 問題カード（モンゴル語表示） -->
         <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm text-center relative overflow-hidden space-y-2">
+          <div class="flex items-center justify-center gap-2">
+            ${typeof renderWordMasteryBadgeHTML === 'function' ? renderWordMasteryBadgeHTML(q) : ''}
+          </div>
           <div class="text-xs font-bold text-slate-400">
             ${isV ? (verbForm === 'dict' ? '動詞の【辞書形（〜х）】を見て【日本語訳（意味）】を答えてください' : '動詞の【語幹】を見て【日本語訳（意味）】を答えてください') : 'モンゴル語を見て【日本語訳（意味）】を答えてください'}
           </div>
@@ -196851,14 +197735,7 @@ class JapaneseTestComponent {
                 <span class="text-2xl">${this.state.isCorrect ? '⭕ 正解！' : '❌ 不正解'}</span>
               </div>
 
-              ${this.state.lastSrsUpdate ? `
-                <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold mb-2 ${
-                  this.state.isCorrect ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'
-                }">
-                  <span>${this.state.isCorrect ? '📈' : '📉'}</span>
-                  <span>習熟度: Lv.${this.state.lastSrsUpdate.srsLevel} (${this.state.isCorrect ? `${this.state.lastSrsUpdate.intervalDays}日後に再復習` : '明日再復習'})</span>
-                </div>
-              ` : ''}
+              ${this.state.lastSrsUpdate ? (typeof renderWordMasteryProgressHTML === 'function' ? renderWordMasteryProgressHTML(this.state.lastSrsUpdate, q, this.state.isCorrect) : '') : ''}
 
               <!-- 6項目完全網羅解説カード（正解・語幹・辞書形・意味・文法・過程） -->
               ${renderGrammarExplanationHTML({
@@ -197033,6 +197910,7 @@ class JapaneseTestComponent {
   }
 
   static submitAnswer(userAnswer, isCorrect) {
+    if (this.state.hasAnswered) return;
     const q = this.state.currentQuestion;
     const details = getWordGrammarDetails(q);
     const isV = details.isVerb;
@@ -197041,8 +197919,11 @@ class JapaneseTestComponent {
     this.state.userAnswer = userAnswer;
     this.state.isCorrect = isCorrect;
 
-    // SRS忘却曲線進捗の更新
-    const updatedSrs = StorageService.recordWordAnswer(q.id, isCorrect);
+    // SRS忘却曲線進捗の更新（全モード共通・二重送信防止・3連続正解で自動習得移動）
+    const updatedSrs = StorageService.recordWordAnswer(q.id, isCorrect, 'good', {
+      mode: `japanese_test_${this.state.settings.mode}`,
+      answerId: this.state.currentQuestionSessionKey
+    });
     this.state.lastSrsUpdate = updatedSrs;
 
     // 効果音
@@ -217195,8 +218076,10 @@ class GenreWordMasterComponent {
       return;
     }
 
-    // 10問（または単語数上限）をシャッフル抽出
-    const shuffled = shuffleArray([...words]);
+    // 忘却曲線・誤答優先でシャッフル抽出
+    const shuffled = StorageService.prioritizeWordsForStudy
+      ? StorageService.prioritizeWordsForStudy(words)
+      : shuffleArray([...words]);
     const count = Math.min(10, shuffled.length);
     this.state.gameQuestions = shuffled.slice(0, count);
     this.state.gameCurrentIndex = 0;
@@ -217206,6 +218089,7 @@ class GenreWordMasterComponent {
     this.state.gameCorrectCount = 0;
     this.state.mistakes = [];
     this.state.gameResults = [];
+    this.state.lastSrsUpdate = null;
     this.state.view = 'game';
 
     this.loadGameQuestion();
@@ -217220,9 +218104,11 @@ class GenreWordMasterComponent {
 
     const qWord = this.state.gameQuestions[this.state.gameCurrentIndex];
     this.state.currentQuestion = qWord;
+    this.state.currentQuestionSessionKey = `gw_${Date.now()}_${this.state.gameCurrentIndex}_${qWord.id}`;
     this.state.hasAnswered = false;
     this.state.selectedChoice = null;
     this.state.isCorrect = false;
+    this.state.lastSrsUpdate = null;
 
     // 出題形式：50%で「モンゴル語 ➜ 日本語」、50%で「日本語 ➜ モンゴル語」
     const isMnToJa = Math.random() > 0.35;
@@ -217372,6 +218258,7 @@ class GenreWordMasterComponent {
                   次へ進む →
                 </button>
               </div>
+              ${this.state.lastSrsUpdate && typeof renderWordMasteryProgressHTML === 'function' ? renderWordMasteryProgressHTML(this.state.lastSrsUpdate, currentQuestion, isCorrect) : ''}
               <div class="text-xs space-y-1">
                 <div><strong>正解:</strong> <span class="correct-answer-text font-black text-slate-900">${currentQuestion.mongolian}</span> ${(typeof isPronunciationCautionWord === 'function' && isPronunciationCautionWord(currentQuestion) && currentQuestion.pronunciation) ? `<span class="text-amber-700 font-bold ml-1">⚠️ [${currentQuestion.pronunciation}]</span>` : ''} = ${currentQuestion.japanese}</div>
                 ${currentQuestion.exampleMn ? `<div><strong>例文:</strong> ${currentQuestion.exampleMn} (${currentQuestion.exampleJa || ''})</div>` : ''}
@@ -217484,10 +218371,13 @@ class GenreWordMasterComponent {
         }
       } catch (_) {}
 
-      // SRS忘却曲線進捗の更新（正解）＆3回正解克服連携
+      // SRS忘却曲線進捗の更新（正解）＆3回連続正解自動習得連携
       try {
         if (this.state.currentQuestion?.id) {
-          StorageService.recordWordAnswer(this.state.currentQuestion.id, true, 'good');
+          this.state.lastSrsUpdate = StorageService.recordWordAnswer(this.state.currentQuestion.id, true, 'good', {
+            mode: 'genre_master',
+            answerId: this.state.currentQuestionSessionKey
+          });
         }
       } catch (_) {}
     } else {
@@ -217522,7 +218412,10 @@ class GenreWordMasterComponent {
       // SRS忘却曲線進捗の更新（不正解）
       try {
         if (this.state.currentQuestion?.id) {
-          StorageService.recordWordAnswer(this.state.currentQuestion.id, false, 'again');
+          this.state.lastSrsUpdate = StorageService.recordWordAnswer(this.state.currentQuestion.id, false, 'again', {
+            mode: 'genre_master',
+            answerId: this.state.currentQuestionSessionKey
+          });
         }
       } catch (_) {}
     }
@@ -219886,7 +220779,9 @@ class SpellingGameComponent {
       pool = rawVocab.filter(w => w.mongolian && w.japanese);
     }
 
-    const shuffled = shuffleArray([...pool]);
+    const shuffled = StorageService.prioritizeWordsForStudy
+      ? StorageService.prioritizeWordsForStudy(pool)
+      : shuffleArray([...pool]);
     this.state.questions = shuffled.slice(0, 10);
     if (this.state.questions.length === 0) {
       this.state.questions = [
@@ -220723,6 +221618,7 @@ class SpellingGameComponent {
   // 正解・誤答・タイムアウト（演出）
   // ==========================================
   static onCorrectAnswer() {
+    if (this.state.hasAnswered) return;
     this.stopFallTimer();
     this.state.hasAnswered = true;
     this.state.isMistake = false;
@@ -220730,6 +221626,12 @@ class SpellingGameComponent {
     if (this.state.combo > this.state.maxCombo) {
       this.state.maxCombo = this.state.combo;
     }
+
+    try {
+      if (this.state.currentWord && this.state.currentWord.id) {
+        StorageService.recordWordAnswer(this.state.currentWord.id, true, 'good', { mode: 'spelling' });
+      }
+    } catch (_) {}
 
     // スコア加算
     const pts = 10 + Math.min(this.state.combo * 2, 20);
@@ -220831,6 +221733,7 @@ class SpellingGameComponent {
   }
 
   static onFishEscaped() {
+    if (this.state.hasAnswered) return;
     this.state.hasAnswered = true;
     this.state.isFishEscaped = true;
     this.state.combo = 0;
@@ -220848,7 +221751,11 @@ class SpellingGameComponent {
         ? (this.state.placedLetters || []).map(l => l.char).join('')
         : (this.state.typedLetters || []).join('');
       try {
+        if (w.id) {
+          StorageService.recordWordAnswer(w.id, false, 'again', { mode: 'spelling' });
+        }
         StorageService.recordMistake({
+          wordId: w.id || null,
           question: `【スペリング】${w.japanese}`,
           userAnswer: userText || '(時間切れ)',
           correctAnswer: w.dictForm || w.mongolian,
@@ -221090,6 +221997,7 @@ class FlashcardsComponent {
     cards: [],
     currentIndex: 0,
     isFlipped: false,
+    lastProgressBanner: '',
     stats: {
       again: 0,
       hard: 0,
@@ -221101,6 +222009,7 @@ class FlashcardsComponent {
   static render(container, onNavigate) {
     this.container = container;
     this.onNavigate = onNavigate;
+    this.state.lastProgressBanner = '';
     this.initCards();
     this.renderCardView();
   }
@@ -221110,7 +222019,9 @@ class FlashcardsComponent {
     if (this.state.category !== 'all') {
       list = list.filter(v => v.category === this.state.category);
     }
-    this.state.cards = shuffleArray(list);
+    this.state.cards = StorageService.prioritizeWordsForStudy
+      ? StorageService.prioritizeWordsForStudy(list)
+      : shuffleArray(list);
     this.state.currentIndex = 0;
     this.state.isFlipped = false;
     this.state.stats = { again: 0, hard: 0, good: 0, easy: 0 };
@@ -221164,17 +222075,23 @@ class FlashcardsComponent {
           </div>
         </div>
 
+        ${this.state.lastProgressBanner ? `
+          <div class="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold text-center animate-fade-in">
+            ${this.state.lastProgressBanner}
+          </div>
+        ` : ''}
+
         <!-- 3Dフリップカード本体 -->
         <div class="flip-card w-full h-[320px] sm:h-[340px] cursor-pointer ${this.state.isFlipped ? 'flipped' : ''}" id="flashcard-element">
           <div class="flip-card-inner shadow-lg rounded-2xl">
             
             <!-- カードの表（日本語） -->
             <div class="flip-card-front bg-white border-2 border-slate-200 p-6 flex flex-col justify-between select-none">
-              <div class="flex justify-between items-start">
+              <div class="flex justify-between items-start gap-2">
                 <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
                   ${card.pos || '単語'}
                 </span>
-                <span class="text-xs text-amber-500 font-bold">${card.priority || '★★★'}</span>
+                ${typeof renderWordMasteryBadgeHTML === 'function' ? renderWordMasteryBadgeHTML(card) : ''}
               </div>
 
               <div class="text-center my-auto">
@@ -221367,7 +222284,24 @@ class FlashcardsComponent {
   static rateCard(rating) {
     const card = this.state.cards[this.state.currentIndex];
     const isCorrect = (rating === 'good' || rating === 'easy');
-    StorageService.recordWordAnswer(card.id, isCorrect, rating);
+    const updatedSrs = StorageService.recordWordAnswer(card.id, isCorrect, rating, {
+      mode: 'flashcard',
+      answerId: `fc_${Date.now()}_${this.state.currentIndex}_${card.id}_${Math.random().toString(36).slice(2, 6)}`
+    });
+
+    if (updatedSrs) {
+      if (updatedSrs._justPromotedToNow) {
+        this.state.lastProgressBanner = `🎉 「${card.mongolian}」3/3回正解！習得！「覚える」へ移動しました（次回: ${updatedSrs.nextReviewDate}）`;
+      } else if (updatedSrs._currentTarget === 'urgent') {
+        this.state.lastProgressBanner = isCorrect
+          ? `⚡ 「${card.mongolian}」 ${updatedSrs.consecutiveCorrect}/3回正解！（次回: ${updatedSrs.nextReviewDate}）`
+          : `🔄 「${card.mongolian}」 0/3回リセット（すぐ覚える継続）`;
+      } else {
+        this.state.lastProgressBanner = isCorrect
+          ? `📈 「${card.mongolian}」 Lv.${updatedSrs.srsLevel}（次回: ${updatedSrs.nextReviewDate}・${updatedSrs.intervalDays}日後）`
+          : `🛡️ 「${card.mongolian}」 復習間隔を短縮（本日再復習）`;
+      }
+    }
 
     if (rating === 'again') {
       this.state.stats.again++;
@@ -223036,6 +223970,7 @@ class ReviewNotebookComponent {
 
 
 
+
 // AI登録プロンプト用固定テンプレート
 const AI_WORD_IMPORT_PROMPT = `あなたはモンゴル語学習教材の単語データ作成アシスタントです。
 
@@ -223100,8 +224035,11 @@ class MaterialManagerComponent {
     parsedPreviewItems: [],
     searchQuery: '',
     selectedCategory: 'all',
-    selectedTargetFilter: 'all', // 'all' | 'now' | 'urgent' | 'later'
-    defaultBatchTarget: 'now', // 'now' | 'urgent' | 'later' (一括登録時の登録先)
+    selectedTargetFilter: 'all', // 'all' | 'urgent' | 'now' | 'later'
+    defaultBatchTarget: 'urgent', // 新規追加は自動的に「すぐ覚える」へ登録
+    selectedListIds: new Set(),
+    listDisplayLimit: 80,
+    listNotice: '',
     editingItem: null,
     aiPromptExpanded: true // AIプロンプトエリアの開閉状態
   };
@@ -223122,7 +224060,7 @@ class MaterialManagerComponent {
             <span class="text-2xl">📚</span>
             <div>
               <h2 class="text-base sm:text-lg font-bold text-slate-800">教材の登録・管理</h2>
-              <p class="text-xs text-slate-500">登録先（今覚える / すぐ覚える / あとで覚える）の選択、AIプロンプト作成、一括解析</p>
+              <p class="text-xs text-slate-500">新規追加は自動で「⚡ すぐ覚える」へ登録（3回連続正解で「📚 覚える」へ自動習得）</p>
             </div>
           </div>
           <button type="button" id="btn-back-home" class="text-xs font-bold text-slate-500 hover:text-slate-800 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-lg transition active:scale-95 cursor-pointer">
@@ -223170,25 +224108,25 @@ class MaterialManagerComponent {
 
         <!-- サブタブ -->
         <div class="flex border-b border-slate-200 text-xs font-bold gap-1 overflow-x-auto scrollbar-none">
-          <button type="button" class="subtab-btn px-4 py-2 rounded-t-lg transition-all cursor-pointer ${
+          <button type="button" class="subtab-btn px-4 py-2 rounded-t-lg transition-all cursor-pointer whitespace-nowrap ${
             this.state.subTab === 'paste' ? 'bg-white text-emerald-800 border-t-2 border-emerald-600 shadow-2xs font-black' : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'
           }" data-tab="paste">
             📋 テキスト自動解析・一括登録
           </button>
 
-          <button type="button" class="subtab-btn px-4 py-2 rounded-t-lg transition-all cursor-pointer ${
+          <button type="button" class="subtab-btn px-4 py-2 rounded-t-lg transition-all cursor-pointer whitespace-nowrap ${
             this.state.subTab === 'manual' ? 'bg-white text-emerald-800 border-t-2 border-emerald-600 shadow-2xs font-black' : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'
           }" data-tab="manual">
             ✍️ 単語を手動登録
           </button>
 
-          <button type="button" class="subtab-btn px-4 py-2 rounded-t-lg transition-all cursor-pointer ${
+          <button type="button" class="subtab-btn px-4 py-2 rounded-t-lg transition-all cursor-pointer whitespace-nowrap ${
             this.state.subTab === 'list' ? 'bg-white text-emerald-800 border-t-2 border-emerald-600 shadow-2xs font-black' : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'
           }" data-tab="list">
-            📖 登録済み単語一覧・登録先変更
+            📖 単語一覧・選択追加・管理
           </button>
 
-          <button type="button" class="subtab-btn px-4 py-2 rounded-t-lg transition-all cursor-pointer ${
+          <button type="button" class="subtab-btn px-4 py-2 rounded-t-lg transition-all cursor-pointer whitespace-nowrap ${
             this.state.subTab === 'backup' ? 'bg-white text-emerald-800 border-t-2 border-emerald-600 shadow-2xs font-black' : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'
           }" data-tab="backup">
             💾 CSV/JSON バックアップ
@@ -223215,18 +224153,23 @@ class MaterialManagerComponent {
   }
 
   // ========================================================================
-  // 1. テキスト自動解析タブ（一括登録先の選択付き）
+  // 1. テキスト自動解析タブ（新規登録は自動的に「すぐ覚える」へ）
   // ========================================================================
   static getPasteHTML() {
-    const curTarget = this.state.defaultBatchTarget || 'now';
+    const curTarget = this.state.defaultBatchTarget === 'later' ? 'later' : 'urgent';
 
     return `
       <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs space-y-4">
-        <div>
-          <h3 class="text-sm font-bold text-slate-800 mb-1">表形式やテキストを直接貼り付け</h3>
-          <p class="text-xs text-slate-500 leading-relaxed">
-            Excelからコピーした表（タブ区切り）、CSV、コロン形式（「日本語: 食べる / モンゴル語: идэх / 語幹: ид」）などを自動判別して教材データに変換します。
-          </p>
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-bold text-slate-800 mb-1">表形式やテキストを直接貼り付け</h3>
+            <p class="text-xs text-slate-500 leading-relaxed">
+              Excelからコピーした表（タブ区切り）、CSV、コロン形式（「日本語: 食べる / モンゴル語: идэх / 語幹: ид」）などを自動判別します。
+            </p>
+          </div>
+          <span class="px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-black">
+            ⚡ 新規登録 → 自動「すぐ覚える」
+          </span>
         </div>
 
         <div>
@@ -223248,45 +224191,37 @@ class MaterialManagerComponent {
         ${this.state.parsedPreviewItems.length > 0 ? `
           <div class="space-y-4 pt-3 border-t border-slate-200 animate-fade-in">
             
-            <!-- 一括登録先の選択バー -->
-            <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2">
+            <!-- 登録先確認バー（新規単語は自動的に「すぐ覚える」へ登録） -->
+            <div class="bg-amber-50/70 p-3.5 rounded-xl border border-amber-200 space-y-2">
               <div class="flex items-center justify-between">
-                <span class="text-xs font-black text-slate-800 flex items-center gap-1.5">
-                  <span>🎯</span> 一括登録先の選択（初期設定：今覚える単語）
+                <span class="text-xs font-black text-amber-950 flex items-center gap-1.5">
+                  <span>⚡</span> 登録先（新規追加は自動的に「すぐ覚える」へ登録・3回連続正解で「覚える」へ移動）
                 </span>
                 <span class="text-xs font-bold text-emerald-700">解析成功: ${this.state.parsedPreviewItems.length} 件</span>
               </div>
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                <label class="flex items-center gap-2 p-2.5 rounded-lg border cursor-pointer transition ${curTarget === 'now' ? 'bg-emerald-50 border-emerald-500 text-emerald-950 font-bold shadow-2xs' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'}">
-                  <input type="radio" name="batch-target-choice" value="now" class="accent-emerald-600" ${curTarget === 'now' ? 'checked' : ''}>
-                  <div>
-                    <div class="font-bold flex items-center gap-1"><span>📚</span> 今覚える単語</div>
-                    <div class="text-[10px] text-slate-500">通常の学習・復習対象</div>
-                  </div>
-                </label>
-
-                <label class="flex items-center gap-2 p-2.5 rounded-lg border cursor-pointer transition ${curTarget === 'urgent' ? 'bg-amber-50 border-amber-500 text-amber-950 font-bold shadow-2xs' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'}">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                <label class="flex items-center gap-2 p-2.5 rounded-lg border cursor-pointer transition ${curTarget === 'urgent' ? 'bg-amber-100/80 border-amber-500 text-amber-950 font-bold shadow-2xs' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'}">
                   <input type="radio" name="batch-target-choice" value="urgent" class="accent-amber-600" ${curTarget === 'urgent' ? 'checked' : ''}>
                   <div>
-                    <div class="font-bold flex items-center gap-1"><span>⚡</span> すぐ覚える単語</div>
-                    <div class="text-[10px] text-slate-500">集中モード最優先枠</div>
+                    <div class="font-bold flex items-center gap-1"><span>⚡</span> すぐ覚える（自動・推奨）</div>
+                    <div class="text-[10px] text-slate-600">新規学習・忘却曲線スタート・3連続正解で「覚える」へ</div>
                   </div>
                 </label>
 
                 <label class="flex items-center gap-2 p-2.5 rounded-lg border cursor-pointer transition ${curTarget === 'later' ? 'bg-slate-200 border-slate-400 text-slate-900 font-bold shadow-2xs' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'}">
                   <input type="radio" name="batch-target-choice" value="later" class="accent-slate-600" ${curTarget === 'later' ? 'checked' : ''}>
                   <div>
-                    <div class="font-bold flex items-center gap-1"><span>⏳</span> あとで覚える単語</div>
-                    <div class="text-[10px] text-slate-500">今はまだ学習しない</div>
+                    <div class="font-bold flex items-center gap-1"><span>⏳</span> あとで覚える（一時保管）</div>
+                    <div class="text-[10px] text-slate-600">今は出題せず保管庫へ保存</div>
                   </div>
                 </label>
               </div>
             </div>
 
-            <div class="flex items-center justify-between">
-              <span class="text-xs text-slate-500">各行の登録先を個別に変更することもできます</span>
-              <button type="button" id="btn-commit-batch" class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl text-xs shadow-md transition-all active:scale-95 cursor-pointer flex items-center gap-1.5">
-                <span>✓</span> この内容でアプリに一括登録する
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs text-slate-500">重複した既存単語は自動で保護・スキップされます</span>
+              <button type="button" id="btn-commit-batch" class="px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-black rounded-xl text-xs shadow-md transition-all active:scale-95 cursor-pointer flex items-center gap-1.5">
+                <span>✓</span> この内容で一括登録する
               </button>
             </div>
 
@@ -223304,7 +224239,7 @@ class MaterialManagerComponent {
                 </thead>
                 <tbody class="divide-y divide-slate-100">
                   ${this.state.parsedPreviewItems.map((item, idx) => {
-                    const rowTarget = item.learningTarget || curTarget;
+                    const rowTarget = item.learningTarget === 'later' ? 'later' : 'urgent';
                     return `
                       <tr class="hover:bg-slate-50">
                         <td class="p-1.5"><input type="text" class="preview-edit-field w-full p-1 border rounded text-xs" data-idx="${idx}" data-field="japanese" value="${item.japanese}"></td>
@@ -223312,8 +224247,7 @@ class MaterialManagerComponent {
                         <td class="p-1.5"><input type="text" class="preview-edit-field w-full p-1 border rounded text-xs font-mono" data-idx="${idx}" data-field="root" value="${item.root || ''}"></td>
                         <td class="p-1.5"><input type="text" class="preview-edit-field w-full p-1 border rounded text-xs" data-idx="${idx}" data-field="pos" value="${item.pos || ''}"></td>
                         <td class="p-1.5">
-                          <select class="preview-target-select w-full p-1 border rounded text-[11px] font-bold ${rowTarget === 'urgent' ? 'bg-amber-50 text-amber-900 border-amber-300' : (rowTarget === 'later' ? 'bg-slate-100 text-slate-700' : 'bg-emerald-50 text-emerald-900 border-emerald-300')}" data-idx="${idx}">
-                            <option value="now" ${rowTarget === 'now' ? 'selected' : ''}>今覚える</option>
+                          <select class="preview-target-select w-full p-1 border rounded text-[11px] font-bold ${rowTarget === 'urgent' ? 'bg-amber-50 text-amber-900 border-amber-300' : 'bg-slate-100 text-slate-700'}" data-idx="${idx}">
                             <option value="urgent" ${rowTarget === 'urgent' ? 'selected' : ''}>⚡すぐ覚える</option>
                             <option value="later" ${rowTarget === 'later' ? 'selected' : ''}>⏳あとで</option>
                           </select>
@@ -223336,42 +224270,39 @@ class MaterialManagerComponent {
   }
 
   // ========================================================================
-  // 2. 単語手動登録タブ（登録先3種類選択付き）
+  // 2. 単語手動登録タブ（新規登録は自動的に「すぐ覚える」へ）
   // ========================================================================
   static getManualHTML() {
     return `
       <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs space-y-4">
-        <h3 class="text-sm font-bold text-slate-800">単語・表現の手動登録</h3>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-sm font-bold text-slate-800">単語・表現の手動登録</h3>
+          <span class="px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-black">
+            ⚡ 新規追加は自動で「すぐ覚える」へ登録
+          </span>
+        </div>
 
         <form id="form-manual-add" class="space-y-4">
           
-          <!-- 🎯 登録先3種類の選択（初期値：今覚える単語） -->
-          <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-1.5">
-            <label class="block text-xs font-black text-slate-800 flex items-center gap-1.5">
-              <span>🎯</span> 登録先を選択してください <span class="text-rose-500">*</span>
+          <!-- 登録先の選択（初期値・標準：すぐ覚える） -->
+          <div class="bg-amber-50/60 p-3 rounded-xl border border-amber-200 space-y-1.5">
+            <label class="block text-xs font-black text-amber-950 flex items-center gap-1.5">
+              <span>⚡</span> 登録先（新規追加は自動的に「すぐ覚える」へ登録されます）
             </label>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-              <label class="flex items-center gap-2 p-2.5 rounded-lg border cursor-pointer bg-white border-slate-200 hover:border-emerald-500">
-                <input type="radio" name="manual-target" value="now" checked class="accent-emerald-600">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <label class="flex items-center gap-2 p-2.5 rounded-lg border cursor-pointer bg-white border-amber-400">
+                <input type="radio" name="manual-target" value="urgent" checked class="accent-amber-600">
                 <div>
-                  <div class="font-bold flex items-center gap-1 text-slate-900"><span>📚</span> 今覚える単語</div>
-                  <div class="text-[10px] text-slate-500">通常の学習・復習対象</div>
-                </div>
-              </label>
-
-              <label class="flex items-center gap-2 p-2.5 rounded-lg border cursor-pointer bg-white border-slate-200 hover:border-amber-500">
-                <input type="radio" name="manual-target" value="urgent" class="accent-amber-600">
-                <div>
-                  <div class="font-bold flex items-center gap-1 text-slate-900"><span>⚡</span> すぐ覚える単語</div>
-                  <div class="text-[10px] text-slate-500">集中モード最優先枠</div>
+                  <div class="font-bold flex items-center gap-1 text-slate-900"><span>⚡</span> すぐ覚える（標準・推奨）</div>
+                  <div class="text-[10px] text-slate-500">追加日時を記録し、3回連続正解で「覚える」へ自動移動</div>
                 </div>
               </label>
 
               <label class="flex items-center gap-2 p-2.5 rounded-lg border cursor-pointer bg-white border-slate-200 hover:border-slate-400">
                 <input type="radio" name="manual-target" value="later" class="accent-slate-600">
                 <div>
-                  <div class="font-bold flex items-center gap-1 text-slate-900"><span>⏳</span> あとで覚える単語</div>
-                  <div class="text-[10px] text-slate-500">今はまだ学習しない</div>
+                  <div class="font-bold flex items-center gap-1 text-slate-900"><span>⏳</span> あとで覚える（保留）</div>
+                  <div class="text-[10px] text-slate-500">今はテストに出題せず保管庫に保存</div>
                 </div>
               </label>
             </div>
@@ -223386,7 +224317,6 @@ class MaterialManagerComponent {
             <div>
               <label class="block text-xs font-bold text-slate-700 mb-1">モンゴル語（キリル文字） <span class="text-rose-500">*</span></label>
               <input type="text" id="manual-mn" required placeholder="例: идэх" class="w-full text-xs p-2.5 border border-slate-300 rounded-lg focus:border-emerald-500 focus:outline-hidden cyrillic-text cyrillic-input" data-cyrillic="true">
-              <!-- クイックバー -->
               <div class="flex items-center gap-1 overflow-x-auto py-1 scrollbar-none mt-1">
                 ${SPECIAL_CYRILLIC_BAR.slice(0, 8).map(c => `
                   <button type="button" class="btn-quick-char-manual px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 text-slate-700 rounded border border-slate-200 cursor-pointer" data-char="${c}">${c}</button>
@@ -223428,24 +224358,18 @@ class MaterialManagerComponent {
             <input type="text" id="manual-note" placeholder="例: 不規則動詞、女性母音" class="w-full text-xs p-2.5 border border-slate-300 rounded-lg focus:border-emerald-500 focus:outline-hidden">
           </div>
 
-          <button type="submit" class="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl text-xs shadow-xs transition-all active:scale-98 cursor-pointer">
-            登録する
+          <button type="submit" class="w-full py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-black rounded-xl text-xs shadow-xs transition-all active:scale-98 cursor-pointer">
+            「⚡ すぐ覚える」へ登録する
           </button>
         </form>
       </div>
     `;
   }
 
-  // ========================================================================
-  // 3. 登録済み単語一覧タブ（登録先バッジ・切り替え・フィルター付き）
-  // ========================================================================
-  static getListHTML() {
+  static getFilteredListItems() {
     const vocabList = StorageService.getAllVocabulary();
-    const categories = Array.from(new Set(vocabList.map(v => v.category || 'その他'))).filter(Boolean);
-
     let displayList = vocabList;
 
-    // 検索フィルター
     if (this.state.searchQuery) {
       const q = this.state.searchQuery.toLowerCase();
       displayList = displayList.filter(v => 
@@ -223455,53 +224379,95 @@ class MaterialManagerComponent {
       );
     }
 
-    // カテゴリーフィルター
     if (this.state.selectedCategory !== 'all') {
       displayList = displayList.filter(v => v.category === this.state.selectedCategory);
     }
 
-    // 登録先フィルター
     if (this.state.selectedTargetFilter !== 'all') {
       displayList = displayList.filter(v => v.learningTarget === this.state.selectedTargetFilter);
     }
 
-    // 各登録先の単語数
-    const countNow = vocabList.filter(v => v.learningTarget === 'now').length;
+    return displayList;
+  }
+
+  // ========================================================================
+  // 3. 登録済み単語一覧タブ（4つの一括追加方法・進捗/忘却曲線表示・カテゴリー変更）
+  // ========================================================================
+  static getListHTML() {
+    const vocabList = StorageService.getAllVocabulary();
+    const categories = Array.from(new Set(vocabList.map(v => v.category || 'その他'))).filter(Boolean);
+    const displayList = this.getFilteredListItems();
+    const visibleList = displayList.slice(0, this.state.listDisplayLimit);
+
     const countUrgent = vocabList.filter(v => v.learningTarget === 'urgent').length;
+    const countNow = vocabList.filter(v => v.learningTarget === 'now').length;
     const countLater = vocabList.filter(v => v.learningTarget === 'later').length;
+    const todayStr = SrsService.getTodayString();
 
     return `
-      <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs space-y-4">
+      <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-xs space-y-4">
         
-        <!-- 登録数概要バッジ -->
+        <!-- 3カテゴリー概要バッジ -->
         <div class="grid grid-cols-3 gap-2 text-xs">
-          <div class="p-2.5 rounded-xl border bg-emerald-50/60 border-emerald-200 flex items-center justify-between">
-            <span class="font-bold text-emerald-950 flex items-center gap-1"><span>📚</span> 今覚える</span>
-            <span class="font-black text-emerald-800 font-mono text-sm">${countNow} 語</span>
+          <div class="p-2.5 rounded-xl border bg-amber-50/70 border-amber-300 flex items-center justify-between cursor-pointer hover:bg-amber-100/60" id="btn-quick-filter-urgent">
+            <span class="font-black text-amber-950 flex items-center gap-1"><span>⚡</span> すぐ覚える</span>
+            <span class="font-black text-amber-800 font-mono text-sm">${countUrgent}</span>
           </div>
-          <div class="p-2.5 rounded-xl border bg-amber-50/60 border-amber-200 flex items-center justify-between">
-            <span class="font-bold text-amber-950 flex items-center gap-1"><span>⚡</span> すぐ覚える</span>
-            <span class="font-black text-amber-800 font-mono text-sm">${countUrgent} 語</span>
+          <div class="p-2.5 rounded-xl border bg-emerald-50/70 border-emerald-200 flex items-center justify-between cursor-pointer hover:bg-emerald-100/60" id="btn-quick-filter-now">
+            <span class="font-black text-emerald-950 flex items-center gap-1"><span>📚</span> 覚える</span>
+            <span class="font-black text-emerald-800 font-mono text-sm">${countNow}</span>
           </div>
-          <div class="p-2.5 rounded-xl border bg-slate-50 border-slate-200 flex items-center justify-between">
-            <span class="font-bold text-slate-800 flex items-center gap-1"><span>⏳</span> あとで覚える</span>
-            <span class="font-black text-slate-700 font-mono text-sm">${countLater} 語</span>
+          <div class="p-2.5 rounded-xl border bg-slate-50 border-slate-200 flex items-center justify-between cursor-pointer hover:bg-slate-100" id="btn-quick-filter-later">
+            <span class="font-black text-slate-800 flex items-center gap-1"><span>⏳</span> あとで覚える</span>
+            <span class="font-black text-slate-700 font-mono text-sm">${countLater}</span>
           </div>
+        </div>
+
+        <!-- 4つの一括選択・追加アクションバー -->
+        <div class="bg-amber-50/60 border border-amber-200 rounded-xl p-3 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span class="font-black text-amber-950">🚀 一覧から「⚡ すぐ覚える」へ一括・選択追加</span>
+            <span class="font-bold text-slate-700">選択中: <strong id="mm-selected-count" class="text-orange-600">${this.state.selectedListIds.size}</strong> 語</span>
+          </div>
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
+            <button type="button" id="btn-mm-add-all" class="py-2 px-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[11px] cursor-pointer">
+              ① すべての単語を追加
+            </button>
+            <button type="button" id="btn-mm-add-random-30" class="py-2 px-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-[11px] cursor-pointer">
+              ② 🎲 30個ランダムに追加
+            </button>
+            <button type="button" id="btn-mm-add-selected" class="py-2 px-2.5 ${this.state.selectedListIds.size > 0 ? 'bg-amber-600 hover:bg-amber-700 text-white' : 'bg-slate-200 text-slate-500 cursor-not-allowed'} font-bold rounded-lg text-[11px] cursor-pointer" ${this.state.selectedListIds.size === 0 ? 'disabled' : ''}>
+              ③ 選択を追加 (${this.state.selectedListIds.size})
+            </button>
+            <div class="flex gap-1">
+              <button type="button" id="btn-mm-select-all" class="flex-1 py-2 px-1.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-bold rounded-lg text-[10px] cursor-pointer">
+                すべて選択
+              </button>
+              <button type="button" id="btn-mm-deselect-all" class="flex-1 py-2 px-1.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-bold rounded-lg text-[10px] cursor-pointer">
+                選択解除
+              </button>
+            </div>
+          </div>
+          ${this.state.listNotice ? `
+            <div class="p-2 rounded-lg bg-emerald-100 border border-emerald-300 text-emerald-950 text-[11px] font-bold">
+              ${this.state.listNotice}
+            </div>
+          ` : ''}
         </div>
 
         <!-- 検索と絞り込み -->
         <div class="flex flex-col sm:flex-row gap-2">
-          <input type="text" id="input-vocab-search" value="${this.state.searchQuery}" placeholder="単語を検索（日本語またはキリル文字）..." class="flex-1 text-xs p-2.5 border border-slate-300 rounded-lg">
+          <input type="text" id="input-vocab-search" value="${this.state.searchQuery}" placeholder="単語を検索（日本語・キリル文字・語幹）..." class="flex-1 text-xs p-2.5 border border-slate-300 rounded-lg">
           
           <select id="select-vocab-filter-target" class="text-xs p-2.5 border border-slate-300 rounded-lg bg-white font-bold text-slate-800">
-            <option value="all" ${this.state.selectedTargetFilter === 'all' ? 'selected' : ''}>すべての登録先 (${vocabList.length})</option>
-            <option value="now" ${this.state.selectedTargetFilter === 'now' ? 'selected' : ''}>📚 今覚える単語 (${countNow})</option>
-            <option value="urgent" ${this.state.selectedTargetFilter === 'urgent' ? 'selected' : ''}>⚡ すぐ覚える単語 (${countUrgent})</option>
-            <option value="later" ${this.state.selectedTargetFilter === 'later' ? 'selected' : ''}>⏳ あとで覚える単語 (${countLater})</option>
+            <option value="all" ${this.state.selectedTargetFilter === 'all' ? 'selected' : ''}>すべてのカテゴリー (${vocabList.length})</option>
+            <option value="urgent" ${this.state.selectedTargetFilter === 'urgent' ? 'selected' : ''}>⚡ すぐ覚える (${countUrgent})</option>
+            <option value="now" ${this.state.selectedTargetFilter === 'now' ? 'selected' : ''}>📚 覚える (${countNow})</option>
+            <option value="later" ${this.state.selectedTargetFilter === 'later' ? 'selected' : ''}>⏳ あとで覚える (${countLater})</option>
           </select>
 
           <select id="select-vocab-filter-cat" class="text-xs p-2.5 border border-slate-300 rounded-lg bg-white text-slate-700">
-            <option value="all">すべてのカテゴリー</option>
+            <option value="all">すべてのジャンル</option>
             ${categories.map(c => `
               <option value="${c}" ${this.state.selectedCategory === c ? 'selected' : ''}>${c}</option>
             `).join('')}
@@ -223509,43 +224475,77 @@ class MaterialManagerComponent {
         </div>
 
         <!-- 一覧テーブル -->
-        <div class="overflow-x-auto max-h-96 border border-slate-200 rounded-xl">
+        <div class="overflow-x-auto max-h-[480px] border border-slate-200 rounded-xl">
           <table class="w-full text-xs text-left">
-            <thead class="bg-slate-50 text-slate-600 uppercase border-b border-slate-200 sticky top-0">
+            <thead class="bg-slate-50 text-slate-600 uppercase border-b border-slate-200 sticky top-0 z-10 text-[11px]">
               <tr>
-                <th class="p-2.5">登録先・変更</th>
-                <th class="p-2.5">モンゴル語</th>
-                <th class="p-2.5">日本語</th>
-                <th class="p-2.5">語幹</th>
-                <th class="p-2.5">品詞</th>
-                <th class="p-2.5 text-center">操作</th>
+                <th class="p-2 w-8 text-center">選択</th>
+                <th class="p-2">モンゴル語 / 日本語</th>
+                <th class="p-2">連続正解 / 状態</th>
+                <th class="p-2">正誤 / 追加・学習・次回日</th>
+                <th class="p-2">カテゴリー変更</th>
+                <th class="p-2 text-center">操作</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
-              ${displayList.length === 0 ? `
+              ${visibleList.length === 0 ? `
                 <tr>
                   <td colspan="6" class="p-4 text-center text-slate-400">該当する単語はありません</td>
                 </tr>
-              ` : displayList.map(item => {
-                const target = item.learningTarget || (item.textbookStatus === 'later' ? 'later' : 'now');
+              ` : visibleList.map(item => {
+                const target = item.learningTarget || 'now';
+                const streak = item.consecutiveCorrect || 0;
+                const isSel = this.state.selectedListIds.has(item.id);
+                const addedD = item.addedAt ? SrsService.formatShortDate(item.addedAt) : '—';
+                const lastD = item.lastLearnedAt ? SrsService.formatShortDate(item.lastLearnedAt) : '未学習';
+                const nextD = item.nextReviewDate ? SrsService.formatShortDate(item.nextReviewDate) : '—';
+                const dueTag = (target !== 'later' && item.isOverdue)
+                  ? '<span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[9px] font-black">期限超過</span>'
+                  : ((target !== 'later' && item.nextReviewDate === todayStr)
+                      ? '<span class="px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 text-[9px] font-black">今日復習</span>'
+                      : '');
+
                 return `
-                  <tr class="hover:bg-slate-50">
+                  <tr class="hover:bg-slate-50 ${isSel ? 'bg-amber-50/50' : ''}">
+                    <td class="p-2 text-center">
+                      <input type="checkbox" class="chk-mm-row w-4 h-4 accent-amber-600 rounded cursor-pointer" data-id="${item.id}" ${isSel ? 'checked' : ''}>
+                    </td>
+                    <td class="p-2">
+                      <div class="font-mono font-bold text-slate-900 flex items-center gap-1">
+                        <span>${item.mongolian || ''}</span>
+                        ${item.isNewlyAdded ? '<span class="px-1 rounded bg-pink-100 text-pink-800 text-[9px] font-black">NEW</span>' : ''}
+                      </div>
+                      <div class="text-slate-600 text-[11px]">${item.japanese || ''}</div>
+                    </td>
+                    <td class="p-2">
+                      <div class="font-bold text-[11px] ${streak >= 3 || item.isMastered ? 'text-emerald-700' : 'text-amber-700'}">
+                        ${streak}/3 ${item.isMastered ? '✅習得済' : (target === 'urgent' ? '🔥習得中' : '📚復習中')}
+                      </div>
+                      <div class="w-16 bg-slate-200 h-1.5 rounded-full overflow-hidden mt-1">
+                        <div class="bg-emerald-500 h-full" style="width: ${Math.min(100, Math.round((streak / 3) * 100))}%"></div>
+                      </div>
+                    </td>
+                    <td class="p-2 text-[10px] text-slate-600 space-y-0.5">
+                      <div>正: <strong class="text-emerald-700">${item.correctCount || 0}</strong> / 誤: <strong class="text-rose-600">${item.wrongCount || 0}</strong> ${dueTag}</div>
+                      <div>追: ${addedD} / 学: ${lastD} / 次: <strong class="${item.isOverdue ? 'text-rose-600' : ''}">${nextD}</strong></div>
+                    </td>
                     <td class="p-2">
                       <select class="select-change-target text-[11px] font-bold p-1 rounded border cursor-pointer ${
                         target === 'urgent' ? 'bg-amber-100 text-amber-900 border-amber-300' :
                         target === 'later' ? 'bg-slate-100 text-slate-700 border-slate-300' :
                         'bg-emerald-100 text-emerald-900 border-emerald-300'
                       }" data-wordid="${item.id}">
-                        <option value="now" ${target === 'now' ? 'selected' : ''}>📚 今覚える</option>
                         <option value="urgent" ${target === 'urgent' ? 'selected' : ''}>⚡ すぐ覚える</option>
+                        <option value="now" ${target === 'now' ? 'selected' : ''}>📚 覚える</option>
                         <option value="later" ${target === 'later' ? 'selected' : ''}>⏳ あとで覚える</option>
                       </select>
                     </td>
-                    <td class="p-2 font-mono font-bold text-slate-900">${item.mongolian || ''}</td>
-                    <td class="p-2 text-slate-700">${item.japanese || ''}</td>
-                    <td class="p-2 font-mono text-slate-500">${item.root || item.stem || '—'}</td>
-                    <td class="p-2 text-slate-500">${item.pos || '—'}</td>
-                    <td class="p-2 text-center">
+                    <td class="p-2 text-center space-x-1 whitespace-nowrap">
+                      ${target === 'later' ? `
+                        <button type="button" class="btn-mm-add-one px-2 py-1 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded text-[10px] cursor-pointer" data-id="${item.id}" title="すぐ覚えるに追加">
+                          ＋追加
+                        </button>
+                      ` : ''}
                       <button type="button" class="btn-delete-item text-rose-500 hover:text-rose-700 font-bold cursor-pointer" data-id="${item.id}" title="削除">
                         🗑️
                       </button>
@@ -223557,9 +224557,13 @@ class MaterialManagerComponent {
           </table>
         </div>
 
-        <div class="text-[11px] text-slate-400 flex items-center justify-between">
-          <span>表示中: ${displayList.length} 件 / 全 ${vocabList.length} 語</span>
-          <span>登録先を切り替えると即座に各学習枠に反映されます</span>
+        <div class="text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
+          <span>表示中: ${visibleList.length} 件 / 一致: ${displayList.length} 件 / 全 ${vocabList.length} 語</span>
+          ${displayList.length > this.state.listDisplayLimit ? `
+            <button type="button" id="btn-mm-load-more" class="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg text-xs cursor-pointer">
+              さらに表示 (+100件) ↓
+            </button>
+          ` : ''}
         </div>
 
       </div>
@@ -223574,7 +224578,7 @@ class MaterialManagerComponent {
       <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs space-y-4">
         <div>
           <h3 class="text-sm font-bold text-slate-800 mb-1">データのバックアップ・復元</h3>
-          <p class="text-xs text-slate-500">登録した単語データをCSVやJSONでエクスポートして保存できます。</p>
+          <p class="text-xs text-slate-500">登録した単語データ・追加日時・忘却曲線スケジュールをCSVやJSONでエクスポートできます。</p>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
@@ -223588,7 +224592,7 @@ class MaterialManagerComponent {
 
           <div class="p-4 border border-slate-200 rounded-xl space-y-2">
             <h4 class="text-xs font-bold text-slate-700">JSON形式でエクスポート</h4>
-            <p class="text-[11px] text-slate-500">学習進捗を含めた完全バックアップファイルです。</p>
+            <p class="text-[11px] text-slate-500">学習進捗・3カテゴリーを含めた完全バックアップファイルです。</p>
             <button type="button" id="btn-export-json" class="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-lg text-xs transition cursor-pointer">
               📦 JSONをダウンロード
             </button>
@@ -223629,7 +224633,6 @@ class MaterialManagerComponent {
             copyPromptBtn.classList.add('bg-teal-600', 'hover:bg-teal-700');
           }, 2000);
         } catch (err) {
-          // フォールバック
           const ta = this.container.querySelector('#textarea-ai-prompt-readonly');
           if (ta) {
             ta.select();
@@ -223687,20 +224690,18 @@ class MaterialManagerComponent {
             alert('有効な単語データを抽出できませんでした。テキストの形式をご確認ください。');
             return;
           }
-          // 初期ターゲットを一括設定
+          // 新規追加は自動的に「すぐ覚える」に設定
           this.state.parsedPreviewItems = parsed.map(item => ({
             ...item,
-            learningTarget: this.state.defaultBatchTarget || 'now'
+            learningTarget: this.state.defaultBatchTarget === 'later' ? 'later' : 'urgent'
           }));
           this.renderView();
         });
       }
 
-      // 一括登録先ラジオボタンの変更
       this.container.querySelectorAll('input[name="batch-target-choice"]').forEach(radio => {
         radio.addEventListener('change', (e) => {
           this.state.defaultBatchTarget = e.target.value;
-          // プレビューの全行に反映
           this.state.parsedPreviewItems.forEach(item => {
             item.learningTarget = e.target.value;
           });
@@ -223708,17 +224709,15 @@ class MaterialManagerComponent {
         });
       });
 
-      // 行ごとの登録先個別セレクト
       this.container.querySelectorAll('.preview-target-select').forEach(sel => {
-        sel.addEventListener('change', (e) => {
+        sel.addEventListener('change', () => {
           const idx = parseInt(sel.getAttribute('data-idx'), 10);
           if (this.state.parsedPreviewItems[idx]) {
-            this.state.parsedPreviewItems[idx].learningTarget = e.target.value;
+            this.state.parsedPreviewItems[idx].learningTarget = sel.value;
           }
         });
       });
 
-      // プレビューの行削除
       this.container.querySelectorAll('.btn-remove-preview-row').forEach(btn => {
         btn.addEventListener('click', () => {
           const idx = parseInt(btn.getAttribute('data-idx'), 10);
@@ -223727,7 +224726,6 @@ class MaterialManagerComponent {
         });
       });
 
-      // プレビューのインライン編集反映
       this.container.querySelectorAll('.preview-edit-field').forEach(input => {
         input.addEventListener('input', (e) => {
           const idx = parseInt(input.getAttribute('data-idx'), 10);
@@ -223738,17 +224736,16 @@ class MaterialManagerComponent {
         });
       });
 
-      // 一括コミットボタン
       if (commitBtn) {
         commitBtn.addEventListener('click', () => {
           if (this.state.parsedPreviewItems.length === 0) return;
-          const count = StorageService.addVocabularyBatch(
-            this.state.parsedPreviewItems,
-            this.state.defaultBatchTarget || 'now'
-          );
-          alert(`${count} 件の単語データを一括登録しました！`);
+          const target = this.state.defaultBatchTarget === 'later' ? 'later' : 'urgent';
+          const count = StorageService.addVocabularyBatch(this.state.parsedPreviewItems, target);
+          this.state.listNotice = `✅ ${count} 件の単語を「${target === 'later' ? '⏳ あとで覚える' : '⚡ すぐ覚える'}」に登録しました！`;
+          alert(`${count} 件の単語データを登録しました！（新規登録は「すぐ覚える」に追加され、追加日時と忘却曲線が設定されました）`);
           this.state.parsedPreviewItems = [];
           this.state.subTab = 'list';
+          this.state.selectedTargetFilter = target;
           this.renderView();
         });
       }
@@ -223758,7 +224755,6 @@ class MaterialManagerComponent {
     if (this.state.subTab === 'manual') {
       const manualForm = this.container.querySelector('#form-manual-add');
       if (manualForm) {
-        // キリル文字クイックバー
         this.container.querySelectorAll('.btn-quick-char-manual').forEach(btn => {
           btn.addEventListener('click', () => {
             const char = btn.getAttribute('data-char');
@@ -223779,9 +224775,8 @@ class MaterialManagerComponent {
           const cat = this.container.querySelector('#manual-cat').value.trim();
           const note = this.container.querySelector('#manual-note').value.trim();
 
-          // 登録先の取得（初期選択：now）
           const targetRadio = this.container.querySelector('input[name="manual-target"]:checked');
-          const target = targetRadio ? targetRadio.value : 'now';
+          const target = (targetRadio && targetRadio.value === 'later') ? 'later' : 'urgent';
 
           if (!ja || !mn) {
             alert('日本語とモンゴル語は必須です。');
@@ -223799,10 +224794,16 @@ class MaterialManagerComponent {
             learningTarget: target
           };
 
-          StorageService.addVocabularyItem(newItem, target);
-          alert(`「${mn}（${ja}）」を登録しました！`);
+          const result = StorageService.addVocabularyItem(newItem, target);
+          if (result && result._skippedDuplicate) {
+            alert(`「${mn}（${ja}）」はすでに学習リストに登録されているため重複登録しませんでした。`);
+          } else {
+            alert(`「${mn}（${ja}）」を「${target === 'later' ? '⏳ あとで覚える' : '⚡ すぐ覚える'}」に登録しました！`);
+            this.state.listNotice = `✅ 「${mn}」を登録しました！`;
+          }
           manualForm.reset();
           this.state.subTab = 'list';
+          this.state.selectedTargetFilter = target;
           this.renderView();
         });
       }
@@ -223810,40 +224811,144 @@ class MaterialManagerComponent {
 
     // --- 一覧タブの処理 ---
     if (this.state.subTab === 'list') {
-      // 検索入力
       const searchInput = this.container.querySelector('#input-vocab-search');
       if (searchInput) {
         searchInput.addEventListener('input', (e) => {
           this.state.searchQuery = e.target.value;
+          this.state.listDisplayLimit = 80;
           this.renderView();
         });
       }
 
-      // 登録先フィルター
+      this.container.querySelector('#btn-quick-filter-urgent')?.addEventListener('click', () => {
+        this.state.selectedTargetFilter = 'urgent';
+        this.state.listDisplayLimit = 80;
+        this.renderView();
+      });
+      this.container.querySelector('#btn-quick-filter-now')?.addEventListener('click', () => {
+        this.state.selectedTargetFilter = 'now';
+        this.state.listDisplayLimit = 80;
+        this.renderView();
+      });
+      this.container.querySelector('#btn-quick-filter-later')?.addEventListener('click', () => {
+        this.state.selectedTargetFilter = 'later';
+        this.state.listDisplayLimit = 80;
+        this.renderView();
+      });
+
       const targetFilterSelect = this.container.querySelector('#select-vocab-filter-target');
       if (targetFilterSelect) {
         targetFilterSelect.addEventListener('change', (e) => {
           this.state.selectedTargetFilter = e.target.value;
+          this.state.listDisplayLimit = 80;
           this.renderView();
         });
       }
 
-      // カテゴリーフィルター
       const catSelect = this.container.querySelector('#select-vocab-filter-cat');
       if (catSelect) {
         catSelect.addEventListener('change', (e) => {
           this.state.selectedCategory = e.target.value;
+          this.state.listDisplayLimit = 80;
           this.renderView();
         });
       }
 
-      // 単語ごとの登録先変更（ドロップダウン）
+      // 4つの一括追加アクション
+      this.container.querySelector('#btn-mm-select-all')?.addEventListener('click', () => {
+        const filtered = this.getFilteredListItems();
+        filtered.forEach(w => this.state.selectedListIds.add(w.id));
+        this.renderView();
+      });
+
+      this.container.querySelector('#btn-mm-deselect-all')?.addEventListener('click', () => {
+        this.state.selectedListIds.clear();
+        this.renderView();
+      });
+
+      this.container.querySelector('#btn-mm-add-selected')?.addEventListener('click', () => {
+        const ids = Array.from(this.state.selectedListIds);
+        if (ids.length === 0) return;
+        const res = StorageService.addWordsToUrgent(ids);
+        this.state.selectedListIds.clear();
+        this.state.listNotice = `✅ ${res.addedCount}語を「⚡ すぐ覚える」に追加しました！（重複スキップ: ${res.skippedCount}語）`;
+        this.renderView();
+      });
+
+      this.container.querySelector('#btn-mm-add-random-30')?.addEventListener('click', () => {
+        const candidates = this.getFilteredListItems().filter(w => w.learningTarget === 'later');
+        const pool = candidates.length > 0 ? [...candidates] : this.getFilteredListItems().filter(w => w.learningTarget !== 'urgent' && w.learningTarget !== 'now');
+        if (pool.length === 0) {
+          this.state.listNotice = 'ℹ️ 追加可能な未登録単語がありません。';
+          this.renderView();
+          return;
+        }
+        for (let i = pool.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [pool[i], pool[j]] = [pool[j], pool[i]];
+        }
+        const picked = pool.slice(0, Math.min(30, pool.length));
+        const res = StorageService.addWordsToUrgent(picked.map(w => w.id));
+        this.state.listNotice = `✅ ランダムに ${res.addedCount}語を「⚡ すぐ覚える」に追加しました！`;
+        this.renderView();
+      });
+
+      this.container.querySelector('#btn-mm-add-all')?.addEventListener('click', () => {
+        const unadded = this.getFilteredListItems().filter(w => w.learningTarget === 'later');
+        if (unadded.length === 0) {
+          this.state.listNotice = 'ℹ️ 追加可能な単語がありません（すでに追加済みです）。';
+          this.renderView();
+          return;
+        }
+        if (unadded.length > 50 && !confirm(`対象 ${unadded.length}語 をすべて「⚡ すぐ覚える」に追加しますか？`)) {
+          return;
+        }
+        const res = StorageService.addWordsToUrgent(unadded.map(w => w.id));
+        this.state.listNotice = `✅ ${res.addedCount}語をすべて「⚡ すぐ覚える」に追加しました！`;
+        this.renderView();
+      });
+
+      this.container.querySelectorAll('.chk-mm-row').forEach(chk => {
+        chk.addEventListener('change', () => {
+          const id = chk.dataset.id;
+          if (!id) return;
+          if (chk.checked) this.state.selectedListIds.add(id);
+          else this.state.selectedListIds.delete(id);
+          const cntEl = this.container.querySelector('#mm-selected-count');
+          if (cntEl) cntEl.textContent = String(this.state.selectedListIds.size);
+          const addBtn = this.container.querySelector('#btn-mm-add-selected');
+          if (addBtn) {
+            addBtn.textContent = `③ 選択を追加 (${this.state.selectedListIds.size})`;
+            addBtn.disabled = this.state.selectedListIds.size === 0;
+            addBtn.className = this.state.selectedListIds.size > 0
+              ? 'py-2 px-2.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg text-[11px] cursor-pointer'
+              : 'py-2 px-2.5 bg-slate-200 text-slate-500 cursor-not-allowed font-bold rounded-lg text-[11px]';
+          }
+        });
+      });
+
+      this.container.querySelectorAll('.btn-mm-add-one').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.id;
+          const res = StorageService.addWordsToUrgent([id]);
+          this.state.selectedListIds.delete(id);
+          this.state.listNotice = `✅ ${res.addedCount}語を「⚡ すぐ覚える」に追加しました！`;
+          this.renderView();
+        });
+      });
+
+      this.container.querySelector('#btn-mm-load-more')?.addEventListener('click', () => {
+        this.state.listDisplayLimit += 100;
+        this.renderView();
+      });
+
+      // 単語ごとの登録先変更（学習履歴・addedAtを維持）
       this.container.querySelectorAll('.select-change-target').forEach(sel => {
-        sel.addEventListener('change', (e) => {
+        sel.addEventListener('change', () => {
           const wordId = sel.getAttribute('data-wordid');
-          const newTarget = e.target.value;
+          const newTarget = sel.value;
           if (wordId && newTarget) {
-            StorageService.setWordLearningTarget(wordId, newTarget);
+            StorageService.setWordLearningTarget(wordId, newTarget, { preserveHistory: true });
             this.renderView();
           }
         });
@@ -223866,19 +224971,22 @@ class MaterialManagerComponent {
       const csvBtn = this.container.querySelector('#btn-export-csv');
       if (csvBtn) {
         csvBtn.addEventListener('click', () => {
-          StorageService.exportVocabularyCSV();
+          const csv = StorageService.exportVocabularyCSV();
+          const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `mongol_vocab_${new Date().toISOString().slice(0, 10)}.csv`;
+          a.click();
+          URL.revokeObjectURL(url);
         });
       }
 
       const jsonBtn = this.container.querySelector('#btn-export-json');
       if (jsonBtn) {
         jsonBtn.addEventListener('click', () => {
-          const data = {
-            vocabulary: StorageService.getAllVocabulary(),
-            urgentWordIds: StorageService.getUrgentWordIds ? StorageService.getUrgentWordIds() : [],
-            exportedAt: new Date().toISOString()
-          };
-          const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+          const jsonStr = StorageService.exportAllDataJSON();
+          const blob = new Blob([jsonStr], { type: 'application/json' });
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
@@ -228858,24 +229966,18 @@ class App {
       case 'genre_master':
         GenreWordMasterComponent.render(mainContainer, onNavigate);
         break;
+      case 'urgent_words':
       case 'active_words':
-        {
-          const Comp = (typeof LaterWordsComponent !== 'undefined' && LaterWordsComponent) ||
-                       (typeof window !== 'undefined' && window.LaterWordsComponent);
-          if (Comp && typeof Comp.render === 'function') {
-            Comp.render(mainContainer, onNavigate, { mode: 'active' });
-          } else {
-            console.error('[App] LaterWordsComponent is not defined');
-            mainContainer.innerHTML = '<div class="p-8 text-center text-red-500 font-bold">コンポーネント読み込みエラーが発生しました。再読み込みしてください。</div>';
-          }
-        }
-        break;
       case 'later_words':
         {
           const Comp = (typeof LaterWordsComponent !== 'undefined' && LaterWordsComponent) ||
                        (typeof window !== 'undefined' && window.LaterWordsComponent);
+          const defaultMode = this.currentTab === 'urgent_words'
+            ? 'urgent'
+            : (this.currentTab === 'active_words' ? 'active' : 'later');
+          const mode = (this.tabOptions && this.tabOptions.mode) ? this.tabOptions.mode : defaultMode;
           if (Comp && typeof Comp.render === 'function') {
-            Comp.render(mainContainer, onNavigate, { mode: 'later' });
+            Comp.render(mainContainer, onNavigate, { mode });
           } else {
             console.error('[App] LaterWordsComponent is not defined');
             mainContainer.innerHTML = '<div class="p-8 text-center text-red-500 font-bold">コンポーネント読み込みエラーが発生しました。再読み込みしてください。</div>';
